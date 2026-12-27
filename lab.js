@@ -41,7 +41,7 @@ window.Lab = (api) => {
   compare.addEventListener('pointerdown', () => { before = true; paint(); });
   const root = el('div', { id: 'lab', hidden: true },
     el('header', { id: 'lab-top' },
-      el('div', { class: 'env' }, el('button', { onclick: close }, 'Disegna'), el('button', { class: 'on', 'aria-current': 'page' }, 'Lab')),
+      el('div', { class: 'env' }, el('button', { onclick: close }, 'Disegna'), el('button', { onclick: () => { close(); api.gen(); } }, 'Genera'), el('button', { class: 'on', 'aria-current': 'page' }, 'Lab')),
       el('button', { class: 'btn', onclick: () => file.click() }, 'Foto'),
       el('button', { class: 'btn', onclick: () => useDrawing() }, 'Dal disegno'),
       el('div', { class: 'grow' }, status), compare,

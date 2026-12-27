@@ -169,9 +169,28 @@ input[type=text].numfield{width:96px;min-height:32px;text-align:right;padding:0 
 .vs input.numfield{width:64px!important;text-align:center;background:var(--bg)}
 .mask-row .val{color:var(--accent)}
 @media (max-width:480px){
-  #top{padding-inline:0}
+  #top{padding-inline:0;flex-wrap:wrap}
   #top .btn.ib,#top #btn-gallery{width:36px;min-width:0;padding:0}
   #top #btn-export{padding:0 8px;font-size:14px}
-  #top .env{padding:3px;gap:0}
-  #top .env button{padding:0 8px;font-size:14px}
+  #top .env{order:-1;width:100%;padding:3px;gap:0}
+  #top .env button{flex:1;padding:0 8px;font-size:14px}
 }
+
+/* Genera */
+#gen{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;grid-template:"top top" auto "stage pane" minmax(0,1fr) / minmax(0,1fr) 340px;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#gen[hidden]{display:none}
+#gen-top{grid-area:top;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line)}
+#gen-top .grow{flex:1}
+#gen-stage{grid-area:stage;min-width:0;min-height:0;padding:16px}
+#gen-wall{height:100%;display:grid;grid-template:repeat(3,minmax(0,1fr)) / repeat(4,minmax(0,1fr));gap:12px}
+.gen-cell{position:relative;min-width:0;min-height:0}
+.gen-tile{position:absolute;inset:0;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;padding:4px;border:2px solid transparent;border-radius:16px}
+.gen-tile canvas{max-width:100%;max-height:100%;min-width:0;min-height:0}
+.gen-cell.on .gen-tile{border-color:var(--accent)}
+.gen-lock{position:absolute;top:0;right:0;width:44px;height:44px;display:grid;place-items:center}
+.gen-lock svg{box-sizing:content-box;padding:6px;border-radius:50%;background:var(--bg);color:var(--text2)}
+.gen-cell.on .gen-lock svg{color:var(--accent)}
+#gen-pane{grid-area:pane;overflow-y:auto;border-left:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:24px}
+#gen-pane>*{flex:none}
+.gen-big{max-width:100%;max-height:46vh;align-self:center}
+@media (max-width:959px){#gen{grid-template:"top" auto "stage" minmax(0,1fr) "pane" 38% / minmax(0,1fr)}#gen-pane{border-left:0;border-top:1px solid var(--line)}#gen-stage{padding:12px}#gen-wall{grid-template:repeat(4,minmax(0,1fr)) / repeat(3,minmax(0,1fr));gap:8px}}

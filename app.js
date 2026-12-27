@@ -68,7 +68,7 @@ function cleanBrush(b = {}) {
   const num = (k, a, z) => Number.isFinite(+b[k]) ? clamp(+b[k], a, z) : BASE_BRUSH[k];
   const box = Array.isArray(b.svgBox) && b.svgBox.length === 3 && b.svgBox.every(Number.isFinite) ? b.svgBox : null;
   return { shape: Geo.SHAPES.includes(b.shape) ? b.shape : 'circle', collapse: num('collapse', -100, 100), points: Math.round(num('points', 3, 12)),
-    scale: num('scale', .05, 3), rotation: num('rotation', -180, 180), aspect: num('aspect', .3, 2), gooey: num('gooey', 0, 100), mix: num('mix', 0, 100),
+    scale: num('scale', .05, 3.3), rotation: num('rotation', -180, 180), aspect: num('aspect', .3, 2), gooey: num('gooey', 0, 100), mix: num('mix', 0, 100),
     jitter: num('jitter', 0, 100), spin: num('spin', 0, 100), color: cleanColor(b.color), svgPath: cleanPath(b.svgPath), svgBox: box };
 }
 
@@ -1335,11 +1335,16 @@ const lab = window.Lab({ el, chips, slider, deliver, colorSheet, openSheet, clos
   state: () => labState,
   remember: s => { labState = s; scheduleSave(); },
   hasDrawing: () => doc.layers.some(l => l.dots.size),
+  gen: () => gen.open(),
   underlay: async src => { await loadUnderlay(src); render(); renderPanel(); scheduleSave(); toast('Aggiunto come ricalco'); } });
 $('#btn-lab').onclick = () => lab.open();
+const gen = window.Gen({ el, chips, slider, openSheet, closeSheet, toast, store, base: BASE_BRUSH,
+  brush: () => ui.brush, recent: () => recent, sheet: () => [doc.sheetW, doc.sheetH, doc.paper],
+  create: createWork, toLab: () => lab.open() });
+$('#btn-gen').onclick = () => gen.open();
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
-  if (lab.isOpen() && $('#overlay').hidden) return;
+  if ((lab.isOpen() || gen.isOpen()) && $('#overlay').hidden) return;
   if (!$('#overlay').hidden) { if (e.key === 'Escape') closeSheet(); return; }
   const k = e.key.toLowerCase();
   if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
