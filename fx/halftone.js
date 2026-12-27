@@ -145,6 +145,15 @@ def('tratteggio', { name: 'Tratteggio', group: 'Retini', params: [R('size', 'Pas
 
 /* Quadricromia: quattro retini agli angoli da stampa, inchiostri che si sommano */
 /* Stocastico: punti tutti uguali sparsi a blue noise (FM) oppure puntinato a mano (Voronoi pesato) */
+function disc(D, w, h, cx, cy, r, color) {      // punto tondo con bordo sfumato di 1 px
+  if (r <= 0) return;
+  for (let y = Math.max(0, Math.floor(cy - r - 1)); y <= Math.min(h - 1, Math.ceil(cy + r + 1)); y++)
+    for (let x = Math.max(0, Math.floor(cx - r - 1)); x <= Math.min(w - 1, Math.ceil(cx + r + 1)); x++) {
+      const a = Math.min(1, r + .5 - Math.hypot(x + .5 - cx, y + .5 - cy));
+      if (a <= 0) continue;
+      const q = (y * w + x) * 4; for (let c = 0; c < 3; c++) D[q + c] += (color[c] - D[q + c]) * a;
+    }
+}
 def('stocastico', { name: 'Puntinato', group: 'Retini', params: [O('type', 'Tipo', [['fm', 'Stocastico'], ['mano', 'A punti']], 'mano'), R('size', 'Grandezza punto', 2, 24, 6), when(R('density', 'Densità', 10, 100, 55, '%'), p => p.type === 'mano'), when(R('vary', 'Variazione', 0, 100, 60, '%'), p => p.type === 'mano'), ...TONE(), R('seed', 'Variante', 1, 50, 1), ...INK()],
   run(s, p, k) {
     const { w, h } = s, o = img(w, h), D = o.data, S = s.data, ink = rgb(p.ink), bg = rgb(p.paper), size = Math.max(1.5, p.size * k);
