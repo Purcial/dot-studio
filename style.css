@@ -154,3 +154,6 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-7px}
 .dotc{width:28px;height:28px;border-radius:50%;border:1px solid rgba(var(--ink-rgb),.3);flex:none}
 @media (max-width:959px){#lab{grid-template:"top" auto "stage" minmax(0,1fr) "pane" 46% / minmax(0,1fr)}#lab-pane{border-left:0;border-top:1px solid var(--line)}#lab-stage{padding:12px}.presets .chips{flex-wrap:nowrap;overflow-x:auto}.presets .chip{flex:none}}
 @media (max-width:480px){#lab-top{padding:8px;gap:6px}#lab-top .btn{padding:0 10px;font-size:14px}}
+#fx-list{display:flex;flex-direction:column;gap:24px}
+.ctl select{-webkit-appearance:none;appearance:none;width:100%;min-height:44px;padding:0 16px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:16px}
+.ctl select option{background:var(--bg);color:var(--text)}

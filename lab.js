@@ -106,7 +106,9 @@ window.Lab = (api) => {
   function control(f, d) {
     if (d.t === 'r') return slider(d.label, f.p[d.k], d.min, d.max, 1, v => v + d.unit,
       v => { if (!sliding) { push(); sliding = true; } f.p[d.k] = +v; clearTimeout(liveT); liveT = setTimeout(run, 30); }, () => { sliding = false; run(); });
-    if (d.t === 'o') return el('div', { class: 'ctl' }, el('span', {}, d.label), chips(d.options, f.p[d.k], v => change(() => f.p[d.k] = v)));
+    if (d.t === 'o') return el('label', { class: 'ctl' }, el('span', {}, d.label), d.options.length > 8
+      ? el('select', { onchange: e => change(() => f.p[d.k] = d.options[e.target.selectedIndex][0]) }, d.options.map(([v, l]) => el('option', { selected: v === f.p[d.k] }, l)))
+      : chips(d.options, f.p[d.k], v => change(() => f.p[d.k] = v)));
     return el('button', { class: 'row', onclick: () => colorSheet(d.label, f.p[d.k], hex => change(() => f.p[d.k] = hex)) }, el('span', {}, d.label), el('i', { class: 'dotc', style: 'background:' + f.p[d.k] }));
   }
   const visible = (f, d) => !d.show || d.show(f.p);
@@ -125,9 +127,16 @@ window.Lab = (api) => {
           el('button', { class: 'btn danger', onclick: () => change(() => stack.splice(i, 1)) }, 'Elimina'))));
   }
   function addSheet() {
-    const groups = [...new Set(Object.values(DEFS).map(d => d.group))];
-    openSheet('Aggiungi effetto', ...groups.map(g => el('div', { class: 'ctl' }, el('span', {}, g),
-      chips(Object.entries(DEFS).filter(([, d]) => d.group === g).map(([k, d]) => [k, d.name]), null, k => { closeSheet(); change(() => { stack.forEach(f => f.open = false); stack.push({ ...make(k), open: true }); }); }))));
+    const order = ['Base', 'Retini', 'Colore', 'Stampa', 'Glitch', 'Distorsioni', 'Texture'];
+    const all = Object.values(DEFS).map(d => d.group), groups = [...new Set([...order.filter(g => all.includes(g)), ...all])];
+    const add = k => { closeSheet(); change(() => { stack.forEach(f => f.open = false); stack.push({ ...make(k), open: true }); }); };
+    const list = el('div', { id: 'fx-list' });
+    const fill = q => list.replaceChildren(...groups.map(g => {
+      const found = Object.entries(DEFS).filter(([, d]) => d.group === g && (d.name + ' ' + g).toLowerCase().includes(q));
+      return found.length > 0 && el('div', { class: 'ctl' }, el('span', {}, g), chips(found.map(([k, d]) => [k, d.name]), null, add));
+    }).filter(Boolean));
+    fill('');
+    openSheet('Aggiungi effetto', el('input', { type: 'text', placeholder: 'Cerca…', 'aria-label': 'Cerca effetto', oninput: e => fill(e.target.value.trim().toLowerCase()) }), list);
   }
   function random() {
     const pick = a => a[Math.random() * a.length | 0];
