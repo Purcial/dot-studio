@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path');
 const dir = path.join(__dirname, '..');
 globalThis.self = globalThis;
-const mods = fs.readFileSync(path.join(dir, 'fx.js'), 'utf8').match(/importScripts\(([^)]*)\)/)[1].match(/fx\/\w+\.js/g);
+const mods = fs.readFileSync(path.join(dir, 'fx.js'), 'utf8').match(/importScripts\(([^)]*)\)/)[1].match(/fx\/[\w-]+\.js/g);
 (0, eval)(mods.map(f => fs.readFileSync(path.join(dir, f), 'utf8').replace(/^'use strict';$/m, '')).join('\n'));
 const ctx = globalThis;
 const w = 800, h = 1000, src = { w, h, data: new Uint8ClampedArray(w * h * 4) };
@@ -26,6 +26,8 @@ for (const [id, fx] of Object.entries(ctx.FX)) {
       if (!orig.equals(Buffer.from(src.data))) throw new Error('modifica la sorgente');
     } catch (e) { fail++; console.log('ERRORE', id, JSON.stringify(p), e.message); break; }
   }
-  console.log(id.padEnd(14), fx.group.padEnd(12), cases.length + ' casi', 'peggiore ' + worst + ' ms', worst > 1500 ? '  LENTO' : '');
+  let vec = '';
+  if (fx.svg) try { const t = Date.now(), out = fx.svg(src, base, 1); if (typeof out !== 'string' || !out.startsWith('<') || /NaN|undefined|<svg/.test(out)) throw new Error('svg non valido'); if (out.length > 5e6) throw new Error('svg troppo grande'); vec = `  svg ${(out.length / 1024).toFixed(0)} KB ${Date.now() - t} ms`; } catch (e) { fail++; console.log('ERRORE', id, e.message); }
+  console.log(id.padEnd(14), fx.group.padEnd(12), cases.length + ' casi', 'peggiore ' + worst + ' ms', worst > 1500 ? '  LENTO' : '', vec);
 }
 console.log(count + ' effetti, ' + fail + ' errori'); process.exit(fail ? 1 : 0);

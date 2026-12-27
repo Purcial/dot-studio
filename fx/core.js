@@ -64,3 +64,50 @@ function boxBlur(s, r) {
   return { w, h, data: a };
 }
 
+
+/* ---------- Aiuti condivisi dalle famiglie ---------- */
+function remapSmooth(s, fn) {         // come remap ma interpolato: bordi morbidi nelle distorsioni
+  const o = img(s.w, s.h), S = s.data, D = o.data, { w, h } = s;
+  for (let y = 0, q = 0; y < h; y++) for (let x = 0; x < w; x++, q += 4) {
+    const p = fn(x, y), sx = p[0] < 0 ? 0 : p[0] > w - 1 ? w - 1 : p[0], sy = p[1] < 0 ? 0 : p[1] > h - 1 ? h - 1 : p[1];
+    const x0 = sx | 0, y0 = sy | 0, u = sx - x0, v = sy - y0, a = (y0 * w + x0) * 4, b = x0 < w - 1 ? a + 4 : a, down = y0 < h - 1 ? w * 4 : 0;
+    const wa = (1 - u) * (1 - v), wb = u * (1 - v), wc = (1 - u) * v, wd = u * v;
+    for (let c = 0; c < 3; c++) D[q + c] = S[a + c] * wa + S[b + c] * wb + S[a + down + c] * wc + S[b + down + c] * wd;
+    D[q + 3] = 255;
+  }
+  return o;
+}
+function gray(s) { const n = s.w * s.h, g = new Float32Array(n), d = s.data; for (let i = 0; i < n; i++) g[i] = lum(d, i * 4); return g; }   // luminosità 0-255
+function sobel(g, w, h) {             // contorni: { mag, ang } per pixel
+  const mag = new Float32Array(w * h), ang = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const l = x ? -1 : 0, r = x < w - 1 ? 1 : 0, i = y * w + x, u = i - (y ? w : 0), d = i + (y < h - 1 ? w : 0);
+    const gx = g[u + r] + 2 * g[i + r] + g[d + r] - g[u + l] - 2 * g[i + l] - g[d + l], gy = g[d + l] + 2 * g[d] + g[d + r] - g[u + l] - 2 * g[u] - g[u + r];
+    mag[i] = Math.hypot(gx, gy); ang[i] = Math.atan2(gy, gx);
+  }
+  return { mag, ang };
+}
+function noise2d(x, y, seed = 0) {     // rumore morbido 0-1, passo 1
+  const i = Math.floor(x), j = Math.floor(y); let u = x - i, v = y - j; u *= u * (3 - 2 * u); v *= v * (3 - 2 * v);
+  return (rnd(i + seed, j) * (1 - u) + rnd(i + 1 + seed, j) * u) * (1 - v) + (rnd(i + seed, j + 1) * (1 - u) + rnd(i + 1 + seed, j + 1) * u) * v;
+}
+function fbm(x, y, seed = 0, oct = 4) { let v = 0, a = .5, t = 0; for (let i = 0; i < oct; i++) { v += noise2d(x, y, seed + i * 17) * a; t += a; a /= 2; x *= 2; y *= 2; } return v / t; }
+const fill = (w, h, hex) => { const o = img(w, h), c = rgb(hex); new Uint32Array(o.data.buffer).fill((255 << 24 | c[2] << 16 | c[1] << 8 | c[0]) >>> 0); return o; };
+const f1 = v => Math.round(v * 10) / 10;   // numeri corti negli SVG
+
+const BLEND = {           // a = sotto, b = effetto, 0-255
+  normal: (a, b) => b, multiply: (a, b) => a * b / 255, screen: (a, b) => 255 - (255 - a) * (255 - b) / 255,
+  overlay: (a, b) => a < 128 ? 2 * a * b / 255 : 255 - 2 * (255 - a) * (255 - b) / 255,
+  soft: (a, b) => ((255 - 2 * b) * a * a / 255 + 2 * b * a) / 255,
+  darken: Math.min, lighten: Math.max, add: (a, b) => a + b, difference: (a, b) => Math.abs(a - b)
+};
+function mix(under, over, mode = 'normal', opacity = 1, mask) {   // fusione, opacità e maschera (alfa 0-255) di un effetto
+  if ((mode === 'normal' || !BLEND[mode]) && opacity >= 1 && !mask) return over;
+  const fn = BLEND[mode] || BLEND.normal, o = img(under.w, under.h), A = under.data, B = over.data, D = o.data;
+  for (let i = 0, q = 0; q < D.length; i++, q += 4) {
+    const t = mask ? opacity * mask[i] / 255 : opacity;
+    for (let c = 0; c < 3; c++) D[q + c] = A[q + c] + (clamp(fn(A[q + c], B[q + c])) - A[q + c]) * t;
+    D[q + 3] = 255;
+  }
+  return o;
+}
