@@ -133,3 +133,24 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-7px}
   .vtrack{height:88px}
 }
 @media (max-height:600px){.vtrack{height:88px}}
+
+/* Lab */
+#lab{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;grid-template:"top top" auto "stage pane" 1fr / minmax(0,1fr) 340px;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#lab[hidden]{display:none}
+#lab-top{grid-area:top;display:flex;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);overflow-x:auto}
+#lab-top .grow{flex:1;text-align:right;color:var(--text2)}
+#lab-compare{touch-action:none;-webkit-user-select:none;user-select:none}
+#lab-stage{grid-area:stage;min-width:0;min-height:0;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;padding:24px}
+#lab-stage canvas{max-width:100%;max-height:100%;box-shadow:0 8px 40px rgba(0,0,0,.3);-webkit-touch-callout:none}
+#lab-pane{grid-area:pane;overflow-y:auto;border-left:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:16px}
+#lab-pane>*{flex:none}
+.ctl{display:flex;flex-direction:column;gap:8px}
+.ctl>span{font-size:13px;color:var(--text2)}
+.fx{border:1px solid var(--line);border-radius:24px;background:var(--card);padding:0 16px}
+.fx-head{display:flex;align-items:center;gap:16px;min-height:56px}
+.fx-name{flex:1;text-align:left;min-height:56px;font-weight:600}
+.fx-body{display:flex;flex-direction:column;gap:16px;border-top:1px solid var(--line);padding:16px 0}
+.fx-acts{display:flex;flex-wrap:wrap;gap:8px}
+.dotc{width:28px;height:28px;border-radius:50%;border:1px solid rgba(var(--ink-rgb),.3);flex:none}
+@media (max-width:959px){#lab{grid-template:"top" auto "stage" minmax(0,1fr) "pane" 46% / minmax(0,1fr)}#lab-pane{border-left:0;border-top:1px solid var(--line)}#lab-stage{padding:12px}.presets .chips{flex-wrap:nowrap;overflow-x:auto}.presets .chip{flex:none}}
+@media (max-width:480px){#lab-top{padding:8px;gap:6px}#lab-top .btn{padding:0 10px;font-size:14px}}

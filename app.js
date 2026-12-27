@@ -1195,8 +1195,13 @@ $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo; $('#btn-fit').oncl
 $('#btn-focus').onclick = $('#btn-unfocus').onclick = toggleFocus;
 $('#btn-gallery').onclick = gallery; $('#btn-settings').onclick = settings; $('#btn-export').onclick = exportSheet;
 $('#btn-panel').onclick = () => { $('#app').classList.toggle('nopanel'); store.set('nopanel', $('#app').classList.contains('nopanel')); requestAnimationFrame(() => { resize(); fit(); }); };
+const lab = window.Lab({ el, chips, slider, deliver, colorSheet, openSheet, closeSheet, toast, store,
+  artwork: () => artCanvas(Math.min(2, 4096 / Math.max(doc.sheetW, doc.sheetH)), false),
+  underlay: async src => { await loadUnderlay(src); render(); renderPanel(); scheduleSave(); toast('Aggiunto come ricalco'); } });
+$('#btn-lab').onclick = () => lab.open();
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
+  if (lab.isOpen() && $('#overlay').hidden) return;
   if (!$('#overlay').hidden) { if (e.key === 'Escape') closeSheet(); return; }
   const k = e.key.toLowerCase();
   if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
