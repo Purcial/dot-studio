@@ -1,0 +1,2 @@
+/* Stampa */
+'use strict';

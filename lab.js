@@ -2,41 +2,8 @@
 'use strict';
 window.Lab = (api) => {
   const { el, chips, slider, deliver, colorSheet, openSheet, closeSheet, toast, store } = api;
-  const R = (k, label, min, max, def, unit = '') => ({ k, label, t: 'r', min, max, def, unit });
-  const C = (k, label, def) => ({ k, label, t: 'c', def });
-  const O = (k, label, options, def) => ({ k, label, t: 'o', options, def });
-  const PALETTES = { gameboy: ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'], riso: ['#f4efe3', '#ff48b0', '#0078bf', '#ffe800', '#1d1d1b'], bauhaus: ['#f1ead8', '#d9372b', '#1f4e9b', '#f2b705', '#151515'], stampa: ['#ffffff', '#00aeef', '#ec008c', '#fff200', '#000000'], terra: ['#2b1d16', '#8b5e3c', '#d9a066', '#efe2c6'], notte: ['#0b0c1e', '#2b2d6e', '#d94e8f', '#ffd9a0'] };
-  const PAL = { gameboy: 'Game Boy', riso: 'Riso', bauhaus: 'Bauhaus', stampa: 'CMYK', terra: 'Terra', notte: 'Notte' };
-  const SETS = { classico: ' .:-=+*#%@', blocchi: ' ░▒▓█', binario: ' 01', lettere: ' .icoaeXWM', punti: ' ·•●' };
-  const XY = [R('x', 'Centro orizzontale', 0, 100, 50, '%'), R('y', 'Centro verticale', 0, 100, 50, '%')];
-
-  const DEFS = {
-    regola: ['Regolazioni', 'Base', [R('bright', 'Luminosità', -100, 100, 0), R('contrast', 'Contrasto', -100, 100, 15), R('gamma', 'Gamma', 30, 250, 100), O('invert', 'Inverti', [[0, 'No'], [1, 'Sì']], 0)]],
-    sfoca: ['Sfocatura', 'Base', [R('radius', 'Raggio', 1, 40, 6)]],
-    nitidezza: ['Nitidezza', 'Base', [R('amount', 'Forza', 0, 200, 80), R('radius', 'Raggio', 1, 10, 2)]],
-    dither: ['Dithering', 'Retini', [O('algo', 'Algoritmo', [['floyd', 'Floyd'], ['atkinson', 'Atkinson'], ['jarvis', 'Jarvis'], ['stucki', 'Stucki'], ['burkes', 'Burkes'], ['sierra', 'Sierra'], ['bayer2', 'Bayer 2'], ['bayer4', 'Bayer 4'], ['bayer8', 'Bayer 8'], ['cluster', 'Grappolo'], ['rumore', 'Rumore'], ['linee', 'Strisce']], 'atkinson'),
-      R('size', 'Grana', 1, 24, 4), O('mode', 'Colore', [['duo', 'Due toni'], ['colore', 'Originale'], ['palette', 'Palette']], 'duo'), C('dark', 'Scuro', '#141413'), C('light', 'Chiaro', '#f2eee3'), O('pal', 'Palette', Object.entries(PAL), 'riso'), R('levels', 'Livelli', 2, 8, 2), R('spread', 'Intensità', 0, 150, 100, '%'), R('bias', 'Esposizione', -100, 100, 0)]],
-    retino: ['Retino', 'Retini', [O('shape', 'Forma', [['punti', 'Punti'], ['linee', 'Linee'], ['quadri', 'Quadri'], ['rombi', 'Rombi'], ['croci', 'Croci']], 'punti'), R('size', 'Passo', 4, 60, 12), R('angle', 'Angolo', 0, 180, 45, '°'), R('gain', 'Peso', 40, 180, 100, '%'), O('color', 'Colore', [[0, 'Due toni'], [1, 'Originale']], 0), C('ink', 'Inchiostro', '#141413'), C('paper', 'Carta', '#f2eee3')]],
-    ascii: ['ASCII', 'Retini', [O('set', 'Caratteri', Object.keys(SETS).map(k => [k, k[0].toUpperCase() + k.slice(1)]), 'classico'), R('size', 'Grandezza', 5, 40, 11), O('color', 'Colore', [[0, 'Due toni'], [1, 'Originale']], 0), O('invert', 'Inverti', [[0, 'No'], [1, 'Sì']], 0), C('ink', 'Testo', '#f2eee3'), C('paper', 'Sfondo', '#141413')]],
-    pixel: ['Pixel', 'Retini', [R('size', 'Grandezza', 2, 60, 12)]],
-    duotono: ['Mappa colore', 'Colore', [C('dark', 'Ombre', '#1d2a6d'), C('mid', 'Mezzi toni', '#d9462f'), C('light', 'Luci', '#f6e7b0')]],
-    posterizza: ['Posterizza', 'Colore', [R('levels', 'Livelli', 2, 12, 4)]],
-    soglia: ['Soglia', 'Colore', [R('level', 'Soglia', 0, 255, 128), C('dark', 'Scuro', '#141413'), C('light', 'Chiaro', '#f2eee3')]],
-    sort: ['Pixel sort', 'Glitch', [O('dir', 'Direzione', [['h', 'Orizzontale'], ['v', 'Verticale']], 'v'), R('low', 'Da', 0, 255, 60), R('high', 'A', 0, 255, 200), O('reverse', 'Inverti', [[0, 'No'], [1, 'Sì']], 0)]],
-    fette: ['Fette', 'Glitch', [R('height', 'Altezza', 2, 120, 24), R('amount', 'Spostamento', 0, 300, 60), R('density', 'Quante', 0, 100, 45, '%'), R('seed', 'Variante', 1, 50, 3)]],
-    canali: ['Canali RGB', 'Glitch', [R('offset', 'Distanza', 0, 80, 10), R('angle', 'Angolo', 0, 360, 0, '°')]],
-    scanline: ['Scanline', 'Glitch', [R('size', 'Passo', 2, 30, 6), R('amount', 'Forza', 0, 100, 45, '%')]],
-    onde: ['Onde', 'Distorsioni', [O('dir', 'Direzione', [['h', 'Orizzontale'], ['v', 'Verticale']], 'h'), R('amp', 'Ampiezza', 0, 150, 30), R('length', 'Lunghezza', 10, 600, 160), R('phase', 'Fase', 0, 360, 0, '°')]],
-    increspa: ['Increspatura', 'Distorsioni', [R('amp', 'Ampiezza', 0, 80, 18), R('length', 'Lunghezza', 10, 300, 70), ...XY]],
-    vortice: ['Vortice', 'Distorsioni', [R('angle', 'Rotazione', -720, 720, 180, '°'), R('radius', 'Raggio', 5, 100, 50, '%'), ...XY]],
-    bombatura: ['Bombatura', 'Distorsioni', [R('amount', 'Forza', -100, 100, 45), R('radius', 'Raggio', 5, 100, 45, '%'), ...XY]],
-    disturbo: ['Liquido', 'Distorsioni', [R('amount', 'Forza', 0, 150, 40), R('size', 'Scala', 5, 300, 80), R('seed', 'Variante', 1, 50, 5)]],
-    caleido: ['Caleidoscopio', 'Distorsioni', [R('segments', 'Spicchi', 2, 24, 8), R('angle', 'Rotazione', 0, 360, 0, '°'), ...XY]],
-    specchio: ['Specchio', 'Distorsioni', [O('axis', 'Asse', [['h', 'Sinistra'], ['v', 'Alto'], ['q', 'Quattro']], 'h')]],
-    grana: ['Grana', 'Texture', [R('amount', 'Forza', 0, 100, 30), R('size', 'Grandezza', 1, 8, 2)]],
-    bagliore: ['Bagliore', 'Texture', [R('level', 'Soglia', 0, 255, 170), R('radius', 'Raggio', 2, 60, 16), R('amount', 'Forza', 0, 150, 60)]]
-  };
-  const make = (type, over = {}) => ({ type, on: true, open: false, p: { ...Object.fromEntries(DEFS[type][2].map(d => [d.k, d.def])), ...over } });
+  const DEFS = self.FX;
+  const make = (type, over = {}) => ({ type, on: true, open: false, p: { ...Object.fromEntries(DEFS[type].params.map(d => [d.k, d.def])), ...over } });
   const PRESETS = {
     'Giornale': () => [make('regola', { contrast: 25 }), make('retino', { size: 9 })],
     'Mac 1984': () => [make('dither', { size: 3 })],
@@ -80,18 +47,18 @@ window.Lab = (api) => {
     return c;
   };
   const pixels = c => ({ w: c.width, h: c.height, data: c.getContext('2d').getImageData(0, 0, c.width, c.height).data });
-  function atlas(name) {                       // caratteri disegnati qui, usati dal worker
-    const chars = [...SETS[name]], n = chars.length, aw = 24, ah = 38, c = el('canvas', { width: aw * n, height: ah }), x = c.getContext('2d');
+  function atlas(text) {                       // caratteri disegnati qui, usati dal worker
+    const chars = [...text], n = chars.length, aw = 24, ah = 38, c = el('canvas', { width: aw * n, height: ah }), x = c.getContext('2d');
     x.fillStyle = '#fff'; x.font = '600 34px ui-monospace, Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
     chars.forEach((ch, i) => { x.save(); x.beginPath(); x.rect(i * aw, 0, aw, ah); x.clip(); x.fillText(ch, i * aw + aw / 2, ah / 2 + 1); x.restore(); });
     const d = x.getImageData(0, 0, c.width, c.height).data, alpha = new Uint8ClampedArray(c.width * ah);
     for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
     return { n, aw, ah, alpha };
   }
-  const payload = () => stack.map(f => ({ type: f.type, on: f.on, p: f.type === 'dither' ? { ...f.p, palette: PALETTES[f.p.pal] } : f.p }));
+  const payload = () => stack.map(f => ({ type: f.type, on: f.on, p: f.p }));
   function job(w) {
     const atlases = {};
-    for (const f of stack) if (f.type === 'ascii' && !atlasSent.has(f.p.set)) { atlases[f.p.set] = atlas(f.p.set); atlasSent.add(f.p.set); }
+    for (const f of stack) { const t = DEFS[f.type].atlas?.(f.p); if (t && !atlasSent.has(t)) { atlases[t] = atlas(t); atlasSent.add(t); } }
     const id = ++jobId;
     return new Promise(res => { waiting.set(id, res); w.postMessage({ id, stack: payload(), atlases }); });
   }
@@ -142,19 +109,15 @@ window.Lab = (api) => {
     if (d.t === 'o') return el('div', { class: 'ctl' }, el('span', {}, d.label), chips(d.options, f.p[d.k], v => change(() => f.p[d.k] = v)));
     return el('button', { class: 'row', onclick: () => colorSheet(d.label, f.p[d.k], hex => change(() => f.p[d.k] = hex)) }, el('span', {}, d.label), el('i', { class: 'dotc', style: 'background:' + f.p[d.k] }));
   }
-  const visible = (f, d) => {
-    if (f.type === 'dither') { if (d.k === 'dark' || d.k === 'light') return f.p.mode === 'duo'; if (d.k === 'pal') return f.p.mode === 'palette'; if (d.k === 'levels') return f.p.mode !== 'palette'; }
-    if (d.k === 'ink') return !f.p.color;
-    return true;
-  };
+  const visible = (f, d) => !d.show || d.show(f.p);
   function card(f, i) {
     const move = to => change(() => stack.splice(to, 0, stack.splice(i, 1)[0]));
     return el('div', { class: 'fx' + (f.open ? ' open' : '') },
       el('div', { class: 'fx-head' },
-        el('button', { class: 'fx-name', onclick: () => { const open = !f.open; stack.forEach(g => g.open = false); f.open = open; render(); } }, DEFS[f.type][0]),
-        el('button', { class: 'sw', role: 'switch', 'aria-checked': String(f.on), 'aria-label': DEFS[f.type][0], onclick: () => change(() => f.on = !f.on) })),
+        el('button', { class: 'fx-name', onclick: () => { const open = !f.open; stack.forEach(g => g.open = false); f.open = open; render(); } }, DEFS[f.type].name),
+        el('button', { class: 'sw', role: 'switch', 'aria-checked': String(f.on), 'aria-label': DEFS[f.type].name, onclick: () => change(() => f.on = !f.on) })),
       f.open && el('div', { class: 'fx-body' },
-        DEFS[f.type][2].filter(d => visible(f, d)).map(d => control(f, d)),
+        DEFS[f.type].params.filter(d => visible(f, d)).map(d => control(f, d)),
         el('div', { class: 'fx-acts' },
           el('button', { class: 'btn', disabled: i === 0, onclick: () => move(i - 1) }, '↑'),
           el('button', { class: 'btn', disabled: i === stack.length - 1, onclick: () => move(i + 1) }, '↓'),
@@ -162,14 +125,14 @@ window.Lab = (api) => {
           el('button', { class: 'btn danger', onclick: () => change(() => stack.splice(i, 1)) }, 'Elimina'))));
   }
   function addSheet() {
-    const groups = [...new Set(Object.values(DEFS).map(d => d[1]))];
+    const groups = [...new Set(Object.values(DEFS).map(d => d.group))];
     openSheet('Aggiungi effetto', ...groups.map(g => el('div', { class: 'ctl' }, el('span', {}, g),
-      chips(Object.entries(DEFS).filter(([, d]) => d[1] === g).map(([k, d]) => [k, d[0]]), null, k => { closeSheet(); change(() => { stack.forEach(f => f.open = false); stack.push({ ...make(k), open: true }); }); }))));
+      chips(Object.entries(DEFS).filter(([, d]) => d.group === g).map(([k, d]) => [k, d.name]), null, k => { closeSheet(); change(() => { stack.forEach(f => f.open = false); stack.push({ ...make(k), open: true }); }); }))));
   }
   function random() {
     const pick = a => a[Math.random() * a.length | 0];
-    const vary = type => { const f = make(type); for (const d of DEFS[type][2]) { if (d.t === 'r' && !['x', 'y', 'bias', 'gamma', 'bright'].includes(d.k)) f.p[d.k] = Math.round(d.def + (Math.random() - .5) * (d.max - d.min) * .35), f.p[d.k] = Math.max(d.min, Math.min(d.max, f.p[d.k])); if (d.t === 'o' && d.k !== 'invert') f.p[d.k] = pick(d.options)[0]; } return f; };
-    const by = g => Object.keys(DEFS).filter(k => DEFS[k][1] === g);
+    const vary = type => { const f = make(type); for (const d of DEFS[type].params) { if (d.t === 'r' && !['x', 'y', 'bias', 'gamma', 'bright'].includes(d.k)) f.p[d.k] = Math.round(d.def + (Math.random() - .5) * (d.max - d.min) * .35), f.p[d.k] = Math.max(d.min, Math.min(d.max, f.p[d.k])); if (d.t === 'o' && d.k !== 'invert') f.p[d.k] = pick(d.options)[0]; } return f; };
+    const by = g => Object.keys(DEFS).filter(k => DEFS[k].group === g);
     change(() => { stack = [vary('regola'), ...(Math.random() < .6 ? [vary(pick([...by('Distorsioni'), ...by('Glitch')]))] : []), vary(pick(by('Retini'))), ...(Math.random() < .4 ? [vary(pick(['grana', 'bagliore', 'canali']))] : [])]; });
   }
   function render() {
