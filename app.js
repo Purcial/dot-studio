@@ -387,10 +387,13 @@ function commit(before) {
   while (history.length > 10 && (history.length > 80 || total > 500000)) total -= weight(history.shift());
   future = []; changed();
 }
+const gridSnap = () => ({ ...snap(), topology: doc.topology, gapX: doc.gapX, gapY: doc.gapY, gridAngle: doc.gridAngle, gridScale: doc.gridScale });
 function edit(fn) { const before = snap(); fn(); commit(before); }
 function travel(from, to, label) {
   if (!from.length || busy()) return;
-  to.push(snap()); Object.assign(doc, from.pop()); selection = null;
+  const s = from.pop();
+  to.push(s.topology ? gridSnap() : snap()); Object.assign(doc, s); selection = null;
+  if (s.topology) invalidateGrid();
   changed(); renderPanel(); toast(label);
 }
 const undo = () => travel(history, future, 'Annullato');
@@ -570,6 +573,7 @@ canvas.addEventListener('pointerdown', e => {
     return;
   }
   if (!canDraw()) return;
+  if (autoAll) { autoAll = false; renderPanel(); }   // si torna a disegnare: la nuova forma vale per i nuovi punti
   drag = { ...base, mode: 'draw', before: snap(), dirty: false };
   cfgCache = new Map();
   if (ui.tool === 'fill') { if (p) { flood(p); drag.dirty = true; } }
@@ -736,10 +740,30 @@ function colorSheet(title, start, done) {
 const INKS = ['#141413', '#F5F2EB', '#E5A93B', '#D94E34', '#C2477F', '#2B6CB0', '#2F855A', '#8B5E3C'];
 function saveUI() { store.set('ui', ui); }
 function brushChanged() { cfgCache = new Map(); syncVsliders(); drawPreview(); saveUI(); render(); }
-let globalBefore = null;
+let globalBefore = null, autoAll = false;    // autoAll: appena cambiata la forma, forma e misure seguono tutto il disegno
+/* Quadretti <-> forme: le caselle restano dove sono, cambia solo cosa c'è dentro */
+const fitSide = () => Math.min(Math.max(40, doc.sheetW - doc.margin * 2) / doc.cols, Math.max(40, doc.sheetH - doc.margin * 2) / doc.rows);
+function squaresToShape(shape) {
+  const before = gridSnap(), side = fitSide() * doc.gridScale;
+  const bx = Math.max(40, doc.sheetW - doc.margin * 2) / (doc.cols - 1), by = Math.max(40, doc.sheetH - doc.margin * 2) / (doc.rows - 1), min = Math.min(bx, by);
+  Object.assign(doc, { topology: 'ortho', gapX: min / bx, gapY: min / by, gridAngle: 0, gridScale: side / min });
+  const look = { shape, scale: shape === 'star' ? 1.15 : 1, rotation: 0, aspect: 1, collapse: 0, gooey: 0, mix: 0, jitter: 0, spin: 0 };
+  if (shape === 'star') look.points = 5;
+  const remap = new Map();
+  for (const l of doc.layers) l.dots.forEach((d, key) => { let n = remap.get(d); if (!n) remap.set(d, n = { ...d, ...look }); l.dots.set(key, n); });
+  Object.assign(ui.brush, look); ui.size = 1;          // la punta resta di una casella, come coi quadretti
+  autoAll = true; invalidateGrid(); commit(before); brushChanged(); renderPanel(); contextBar();
+}
+// Vale solo se le caselle sono quadrate e dritte: allora tornare ai quadretti non sposta niente
+function squareCells() { const g = grid(); return doc.topology === 'ortho' && !doc.gridAngle && Math.abs(g.sx - g.sy) < .01; }
+function backToSquares() {
+  const before = gridSnap(), k = grid().sx / fitSide();
+  Object.assign(doc, { topology: 'pixel', gridScale: k });
+  autoAll = false; invalidateGrid(); commit(before); renderPanel(); contextBar();
+}
 function setParam(k, v) {
   ui.brush[k] = v;
-  if (ui.scopeAll) {
+  if (ui.scopeAll || (autoAll && k !== 'color')) {
     globalBefore ||= snap();
     const remap = new Map();
     for (const l of doc.layers) l.dots.forEach((d, key) => {
@@ -776,13 +800,17 @@ function paneDot() {
   const b = ui.brush, pct = v => v + '%';
   const p = (label, key, min, max, fmt, mul = 1) => slider(label, Math.round(b[key] * mul), min, max, 1, fmt, v => setParam(key, v / mul), endParam);
   preview = el('canvas', { width: 192, height: 192, style: 'width:96px;height:96px;border-radius:24px;align-self:center;flex:none;border:1px solid var(--line)' });
+  const px = isPixel(), current = px ? 'square' : b.shape;
   return [
-    !isPixel() && preview,
-    !isPixel() && sec('Forma', el('div', { class: 'shapes' }, Geo.SHAPES.map(s => el('button', { class: b.shape === s ? 'on' : '', 'aria-label': s, html: shapeIcon(s), onclick: () => {
+    !px && preview,
+    !px && el('div', { class: 'rows' }, toggle('Cambia tutto il disegno', ui.scopeAll || autoAll, v => { ui.scopeAll = v; autoAll = false; saveUI(); })),
+    sec('Forma', el('div', { class: 'shapes' }, Geo.SHAPES.filter(s => !px || s !== 'svg').map(s => el('button', { class: current === s ? 'on' : '', 'aria-label': s, html: shapeIcon(s), onclick: () => {
+      if (px) { if (s !== 'square') squaresToShape(s); return; }
       if (s === 'svg') return svgSheet();
-      setParam('shape', s); endParam(); renderPanel(); } })))),
+      setParam('shape', s); endParam(); renderPanel(); } }))),
+      squareCells() && button('Torna ai quadretti', backToSquares, 'full')),
     sec('Colore', swatches([...INKS, ...recent], b.color, setColor, () => colorSheet('Colore punto', ui.brush.color, setColor))),
-    el('div', { class: 'rows' }, toggle('Modifica tutto il disegno', ui.scopeAll, v => { ui.scopeAll = v; saveUI(); })),
+    px && el('div', { class: 'rows' }, toggle('Cambia tutto il disegno', ui.scopeAll, v => { ui.scopeAll = v; saveUI(); })),
     !isPixel() && sec('Misura', p('Grandezza', 'scale', 10, 180, pct, 100), p('Rotazione', 'rotation', -180, 180, v => v + '°'), p('Allungamento', 'aspect', 30, 200, v => (v / 100).toFixed(2), 100)),
     !isPixel() && sec('Effetti', p('Fusione liquida', 'gooey', 0, 100, pct), p('Stella / poligono', 'collapse', -100, 100, pct), p('Punte', 'points', 3, 12, String),
       p('Mix di forme', 'mix', 0, 100, pct), p('Grandezza casuale', 'jitter', 0, 100, pct), p('Rotazione casuale', 'spin', 0, 100, pct)),
@@ -1143,7 +1171,7 @@ async function openWork(rec) {
   refreshAll(); store.set('last', work.id);
 }
 function refreshAll() {
-  artKey = '';
+  artKey = ''; autoAll = false;
   invalidateGrid(); $('#work-name').textContent = work.name;
   $('#btn-undo').disabled = !history.length; $('#btn-redo').disabled = !future.length;
   fit(); renderPanel(); contextBar(); syncVsliders();
