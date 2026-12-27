@@ -1,5 +1,5 @@
 // Prima la rete (così arrivano gli aggiornamenti), senza rete usa la copia salvata
-const CACHE = 'dot-studio-v1';
+const CACHE = 'dot-studio-v2';
 const FILES = ['./', 'index.html', 'style.css', 'geometry.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('dot-studio') && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));

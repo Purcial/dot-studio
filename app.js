@@ -45,7 +45,7 @@ const DEFAULT_LIB = [
   { ...BASE_BRUSH, name: 'Micro', shape: 'squircle', scale: .42, color: '#E5A93B' }, { ...BASE_BRUSH, name: 'Croce', shape: 'cross', scale: .9 },
   { ...BASE_BRUSH, name: 'Liquido', scale: .8, gooey: 70 }, { ...BASE_BRUSH, name: 'Quarto', shape: 'quarter', scale: 1.05 }
 ];
-const newDoc = () => ({ sheetW: 1200, sheetH: 1200, margin: 48, paper: '#F5F4F0', cols: 32, rows: 32, topology: 'ortho', gapX: 1, gapY: 1, gridAngle: 0,
+const newDoc = () => ({ sheetW: 1200, sheetH: 1200, margin: 48, paper: '#F5F4F0', cols: 32, rows: 32, topology: 'ortho', gapX: 1, gapY: 1, gridAngle: 0, gridScale: 1,
   layers: [{ id: 1, name: 'Livello 1', visible: true, opacity: 1, dots: new Map() }], activeId: 1 });
 
 let doc = newDoc();
@@ -75,13 +75,15 @@ function cleanBrush(b = {}) {
 /* ---------- Griglia ---------- */
 let G = null; // cache: centri e indice spaziale
 const invalidateGrid = () => { G = null; };
+const isPixel = () => doc.topology === 'pixel';
 function grid() {
   if (G) return G;
   const { sheetW: W, sheetH: H, margin, cols, rows, topology, gapX, gapY, gridAngle } = doc;
   const iw = Math.max(40, W - margin * 2), ih = Math.max(40, H - margin * 2);
   const bx = cols > 1 ? iw / (cols - 1) : iw, by = rows > 1 ? ih / (rows - 1) : ih;
-  const sx = bx * gapX, sy = by * gapY, step = Math.min(bx, by);
-  const a = gridAngle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const k = doc.gridScale, px = topology === 'pixel', side = Math.min(iw / cols, ih / rows) * k;
+  const sx = px ? side : bx * gapX * k, sy = px ? side : by * gapY * k, step = px ? side : Math.min(bx, by) * k;
+  const a = (px ? 0 : gridAngle) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
   const pts = [], hashMap = new Map(), cell = Math.max(4, step);
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     let x = (c - (cols - 1) / 2) * sx, y = (r - (rows - 1) / 2) * sy;
@@ -89,13 +91,13 @@ function grid() {
     if (topology === 'brick' || topology === 'hex') x -= sx * .25;
     if (topology === 'hex') y *= .866;
     if (topology === 'radial') {
-      const R = Math.min(iw, ih) * .5 * Math.min(gapX, gapY), f = (r + 1) / rows, t = c / cols * Math.PI * 2;
+      const R = Math.min(iw, ih) * .5 * Math.min(gapX, gapY) * k, f = (r + 1) / rows, t = c / cols * Math.PI * 2;
       x = Math.cos(t) * f * R; y = Math.sin(t) * f * R;
     }
     const p = { c, r, lx: x, ly: y, x: x * cos - y * sin, y: x * sin + y * cos };
     pts.push(p);
-    const k = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell);
-    (hashMap.get(k) || hashMap.set(k, []).get(k)).push(p);
+    const slot = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell);
+    (hashMap.get(slot) || hashMap.set(slot, []).get(slot)).push(p);
   }
   return G = { pts, hashMap, cell, step, cos, sin, sx, sy };
 }
@@ -125,6 +127,7 @@ function mirrored(p) {
 
 /* ---------- Disegno dei punti ---------- */
 function dotSpec(cfg, p, step) {
+  if (isPixel()) { const h = step / 2; return { r: h, px: true, d: `M${-h} ${-h}H${h}V${h}H${-h}Z`, tr: [0, 1, 1, 0, 0] }; }
   let shape = cfg.shape;
   if (cfg.mix > 0 && hash(p.c, p.r) * 100 < cfg.mix) shape = ['ring', 'cross', 'diamond', 'circle'][(p.c + p.r) % 4];
   const scale = cfg.scale * (1 - cfg.jitter / 100 * hash(p.r + 7, p.c + 3) * .75);
@@ -143,20 +146,24 @@ function path2d(d) {
   return p;
 }
 function paintDot(ctx, x, y, s, color) {
-  if (s.r <= .2) return;
+  if (s.px) { // quadrati agganciati ai pixel: nessuna fessura tra celle vicine
+    const m = ctx.getTransform();
+    if (!m.b && !m.c) {
+      const x0 = Math.round((x - s.r) * m.a + m.e), y0 = Math.round((y - s.r) * m.d + m.f), x1 = Math.round((x + s.r) * m.a + m.e), y1 = Math.round((y + s.r) * m.d + m.f);
+      ctx.fillStyle = color; ctx.fillRect((x0 - m.e) / m.a, (y0 - m.f) / m.d, (x1 - x0) / m.a, (y1 - y0) / m.d); return;
+    }
+  } else if (s.r <= .2) return;
   const [rot, kx, ky, ox, oy] = s.tr;
   ctx.save(); ctx.translate(x, y); ctx.rotate(rot * Math.PI / 180); ctx.scale(kx, ky); ctx.translate(ox, oy);
   ctx.fillStyle = color; ctx.fill(path2d(s.d)); ctx.restore();
 }
-// Elenco degli elementi di un livello (punti + ponti liquidi)
-function layerItems(layer) {
+// Elenco degli elementi di un livello (punti + ponti liquidi), anche solo per una zona
+function layerItems(layer, region) {
   const { step } = grid(), out = [], placed = new Map();
-  layer.dots.forEach((cfg, key) => {
-    const [c, r] = key.split(',').map(Number), p = at(c, r);
-    if (!p) return;
-    const s = dotSpec(cfg, p, step);
-    out.push({ p, s, cfg }); placed.set(p, { s, cfg });
-  });
+  const push = (p, cfg) => { const s = dotSpec(cfg, p, step); out.push({ p, s, cfg }); placed.set(p, { s, cfg }); };
+  if (region) for (const p of region) { const cfg = layer.dots.get(p.c + ',' + p.r); if (cfg) push(p, cfg); }
+  else layer.dots.forEach((cfg, key) => { const i = key.indexOf(','), p = at(+key.slice(0, i), +key.slice(i + 1)); if (p) push(p, cfg); });
+  if (isPixel()) return out;
   for (const { p, s, cfg } of out.slice()) {
     if (!cfg.gooey) continue;
     near(p.x, p.y, Math.max(grid().sx, grid().sy, step) * 1.12, q => {
@@ -168,11 +175,11 @@ function layerItems(layer) {
   }
   return out;
 }
-function paintLayers(ctx) {
+function paintLayers(ctx, region) {
   for (const layer of doc.layers) {
     if (!layer.visible || !layer.dots.size) continue;
     ctx.globalAlpha = layer.opacity;
-    for (const it of layerItems(layer)) {
+    for (const it of layerItems(layer, region)) {
       if (it.d) { ctx.fillStyle = it.cfg.color; ctx.fill(new Path2D(it.d)); }
       else paintDot(ctx, it.p.x, it.p.y, it.s, it.cfg.color);
     }
@@ -183,8 +190,76 @@ const isDark = h => { const v = parseInt(h.slice(1), 16); return ((v >> 16) * 29
 
 /* ---------- Vista ---------- */
 const canvas = $('#view'), ctx = canvas.getContext('2d'), stage = $('#stage');
-let pending = false, vw = 0, vh = 0;
-function render() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
+let pending = false, stale = true, vw = 0, vh = 0, accent = '#E5A93B', sharpT = null;
+const art = document.createElement('canvas'), actx = art.getContext('2d');
+let artKey = '', artScale = 1, shadow = [];
+function render() { stale = true; schedule(); }        // il disegno è cambiato
+function renderView() { schedule(); }                  // solo zoom, spostamento, cursore
+function schedule() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
+const wantedScale = () => Math.min(view.zoom * (window.devicePixelRatio || 1), Math.sqrt(12e6 / (doc.sheetW * doc.sheetH)), 4096 / Math.max(doc.sheetW, doc.sheetH));
+const keyOfArt = () => [doc.sheetW, doc.sheetH, doc.margin, doc.cols, doc.rows, doc.topology, doc.gapX, doc.gapY, doc.gridAngle, doc.gridScale, doc.paper,
+  prefs.guides, underlay.src.length, underlay.opacity, ...doc.layers.map(l => `${l.id}:${l.visible}:${l.opacity}`)].join('|');
+function paintArt(region, rect) {
+  const { sheetW: W, sheetH: H } = doc, g = grid(), k = artScale;
+  actx.save(); actx.setTransform(1, 0, 0, 1, 0, 0);
+  if (rect) { actx.beginPath(); actx.rect(...rect); actx.clip(); }
+  actx.fillStyle = doc.paper; actx.fillRect(0, 0, art.width, art.height);
+  actx.setTransform(k, 0, 0, k, W / 2 * k, H / 2 * k);
+  if (underlay.img && underlay.opacity) {
+    const f = Math.min(W / underlay.img.width, H / underlay.img.height);
+    actx.globalAlpha = underlay.opacity;
+    actx.drawImage(underlay.img, -underlay.img.width * f / 2, -underlay.img.height * f / 2, underlay.img.width * f, underlay.img.height * f);
+    actx.globalAlpha = 1;
+  }
+  if (prefs.guides && !isPixel() && g.step * k > 4) {
+    actx.fillStyle = isDark(doc.paper) ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.16)';
+    actx.beginPath();
+    const r = 1 / k;
+    for (const p of region || g.pts) actx.rect(p.x - r, p.y - r, r * 2, r * 2);
+    actx.fill();
+  }
+  paintLayers(actx, region);
+  actx.restore();
+}
+function snapshotArt() { shadow = doc.layers.map(l => new Map(l.dots)); }
+function rebuildArt() {
+  artScale = wantedScale(); artKey = keyOfArt();
+  art.width = Math.max(1, Math.round(doc.sheetW * artScale)); art.height = Math.max(1, Math.round(doc.sheetH * artScale));
+  paintArt(); snapshotArt();
+}
+function updateArt() {
+  if (keyOfArt() !== artKey) return rebuildArt();
+  const changedCells = new Set(); let biggest = 1, gooey = false;
+  doc.layers.forEach((l, i) => {
+    const old = shadow[i];
+    const note = (key, a, b) => { changedCells.add(key); for (const d of [a, b]) if (d) { biggest = Math.max(biggest, d.scale * Math.max(d.aspect, 1 / d.aspect)); gooey ||= d.gooey > 0; } };
+    l.dots.forEach((d, key) => { const o = old.get(key); if (o !== d) { note(key, d, o); old.set(key, d); } });
+    if (old.size !== l.dots.size) old.forEach((o, key) => { if (!l.dots.has(key)) { note(key, o); old.delete(key); } });
+  });
+  if (!changedCells.size) return;
+  if (changedCells.size > doc.cols * doc.rows * .2) return rebuildArt();
+  const g = grid(), tiles = new Map(), size = g.step * 8;
+  for (const key of changedCells) {
+    const i = key.indexOf(','), p = at(+key.slice(0, i), +key.slice(i + 1));
+    if (!p) continue;
+    const t = Math.floor(p.x / size) + ':' + Math.floor(p.y / size), box = tiles.get(t);
+    if (box) { box[0] = Math.min(box[0], p.x); box[1] = Math.min(box[1], p.y); box[2] = Math.max(box[2], p.x); box[3] = Math.max(box[3], p.y); }
+    else tiles.set(t, [p.x, p.y, p.x, p.y]);
+  }
+  const link = gooey ? Math.max(g.sx, g.sy, g.step) * 1.15 : 0;
+  const pad = isPixel() ? g.step * .5 + 1 / artScale : g.step * .7 * biggest + link + 2 / artScale;
+  const k = artScale, W = doc.sheetW, H = doc.sheetH;
+  for (const [x0, y0, x1, y1] of tiles.values()) {
+    const rx = Math.floor((x0 - pad + W / 2) * k), ry = Math.floor((y0 - pad + H / 2) * k);
+    const rect = [rx, ry, Math.ceil((x1 + pad + W / 2) * k) - rx, Math.ceil((y1 + pad + H / 2) * k) - ry];
+    const more = pad * 2 + link, region = [];
+    near((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0) / 2 + more * 1.5, p => {
+      if (p.x >= x0 - more && p.x <= x1 + more && p.y >= y0 - more && p.y <= y1 + more) region.push(p);
+    });
+    region.sort((a, b) => a.r - b.r || a.c - b.c);
+    paintArt(region, rect);
+  }
+}
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   vw = stage.clientWidth; vh = stage.clientHeight;
@@ -194,33 +269,33 @@ function resize() {
 function fit() {
   const side = vw > 600 ? 64 : 48;
   view.zoom = clamp(Math.min((vw - side * 2) / doc.sheetW, (vh - 32) / doc.sheetH), .05, 4);
-  view.x = view.y = view.angle = 0; badges(); render();
+  view.x = view.y = view.angle = 0; badges(); renderView();
 }
 function badges() { $('#zoom-label').textContent = Math.round(view.zoom * 100) + '%'; }
 function draw() {
   pending = false;
   const dpr = window.devicePixelRatio || 1, { sheetW: W, sheetH: H } = doc, z = view.zoom;
+  if (!artKey) rebuildArt(); else if (stale) updateArt();
+  stale = false;
+  // dopo uno zoom si ridisegna nitido, a dita ferme
+  clearTimeout(sharpT);
+  const want = wantedScale();
+  if (Math.abs(want / artScale - 1) > .2) sharpT = setTimeout(() => { if (busy() || pointers.size) return renderView(); rebuildArt(); renderView(); }, 180);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, vw, vh);
   ctx.translate(vw / 2 + view.x, vh / 2 + view.y); ctx.rotate(view.angle * Math.PI / 180); ctx.scale(z, z);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 24 * dpr; ctx.shadowOffsetY = 8 * dpr;
   ctx.fillStyle = doc.paper; ctx.fillRect(-W / 2, -H / 2, W, H); ctx.restore();
   ctx.save(); ctx.beginPath(); ctx.rect(-W / 2, -H / 2, W, H); ctx.clip();
-  if (underlay.img && underlay.opacity) {
-    const s = Math.min(W / underlay.img.width, H / underlay.img.height);
-    ctx.globalAlpha = underlay.opacity;
-    ctx.drawImage(underlay.img, -underlay.img.width * s / 2, -underlay.img.height * s / 2, underlay.img.width * s, underlay.img.height * s);
-    ctx.globalAlpha = 1;
-  }
+  ctx.imageSmoothingEnabled = !(isPixel() && z * dpr > artScale);
+  ctx.drawImage(art, -W / 2, -H / 2, W, H);
   const g = grid();
-  if (prefs.guides && g.step * z > 4) {
-    ctx.fillStyle = isDark(doc.paper) ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.16)';
-    ctx.beginPath();
-    const r = 1.2 / z;
-    for (const p of g.pts) ctx.rect(p.x - r, p.y - r, r * 2, r * 2);
-    ctx.fill();
+  if (prefs.guides && isPixel() && g.step * z > 5) {
+    const x0 = -doc.cols * g.step / 2, y0 = -doc.rows * g.step / 2;
+    ctx.strokeStyle = 'rgba(128,128,128,.45)'; ctx.lineWidth = 1 / (z * dpr); ctx.beginPath();
+    for (let c = 0; c <= doc.cols; c++) { ctx.moveTo(x0 + c * g.step, y0); ctx.lineTo(x0 + c * g.step, -y0); }
+    for (let r = 0; r <= doc.rows; r++) { ctx.moveTo(x0, y0 + r * g.step); ctx.lineTo(-x0, y0 + r * g.step); }
+    ctx.stroke();
   }
-  paintLayers(ctx);
-  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
   ctx.strokeStyle = accent; ctx.lineWidth = 1.5 / z;
   if (ui.mirrorX || ui.mirrorY) {
     ctx.save(); ctx.rotate(doc.gridAngle * Math.PI / 180); ctx.globalAlpha = .6; ctx.beginPath();
@@ -234,7 +309,8 @@ function draw() {
     for (const [dc, dr, cfg] of stamp.cells) { const p = at(hover.c + dc, hover.r + dr); if (p) paintDot(ctx, p.x, p.y, dotSpec(cfg, p, g.step), cfg.color); }
     ctx.globalAlpha = 1;
   } else if (hover && (ui.tool === 'brush' || ui.tool === 'erase' || ui.tool === 'pixel')) {
-    ctx.beginPath(); ctx.arc(hover.x, hover.y, ui.tool === 'pixel' ? g.step * .5 : brushPx(), 0, 7); ctx.stroke();
+    if (isPixel()) { const n = pixelN(), o = Math.floor((n - 1) / 2) + .5; ctx.strokeRect(hover.x - o * g.step, hover.y - o * g.step, n * g.step, n * g.step); }
+    else { ctx.beginPath(); ctx.arc(hover.x, hover.y, ui.tool === 'pixel' ? g.step * .5 : brushPx(), 0, 7); ctx.stroke(); }
   }
   if (selection) {
     const [c0, r0, c1, r1] = bounds(selection);
@@ -254,7 +330,10 @@ function toSheet(e) {
 /* ---------- Cronologia ---------- */
 const snap = () => ({ activeId: doc.activeId, layers: doc.layers.map(l => ({ ...l, dots: new Map(l.dots) })) });
 function commit(before) {
-  history.push(before); if (history.length > 80) history.shift();
+  history.push(before);
+  const weight = h => h.layers.reduce((n, l) => n + l.dots.size, 0);
+  let total = history.reduce((n, h) => n + weight(h), 0);
+  while (history.length > 10 && (history.length > 80 || total > 500000)) total -= weight(history.shift());
   future = []; changed();
 }
 function edit(fn) { const before = snap(); fn(); commit(before); }
@@ -277,6 +356,7 @@ function canDraw() {
 
 /* ---------- Strumenti ---------- */
 const brushPx = () => Math.max(.55, ui.size) * grid().step;
+const pixelN = () => ui.tool === 'pixel' ? 1 : Math.max(1, Math.floor(ui.size));
 function setDot(map, p, cfg, erase) {
   for (const q of mirrored(p)) { const k = q.c + ',' + q.r; erase ? map.delete(k) : map.set(k, cfg); }
 }
@@ -292,7 +372,11 @@ function stroke(a, b, pressure) {
   const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (g.step * .4)));
   for (let i = 0; i <= n; i++) {
     const x = a.x + (b.x - a.x) * i / n, y = a.y + (b.y - a.y) * i / n;
-    if (ui.tool === 'pixel') { const p = nearest(x, y); if (p) setDot(dots, p, brushAt(pressure), drag.removing); }
+    if (isPixel()) {
+      const n = pixelN(), o = Math.floor((n - 1) / 2), c = Math.round(x / g.step + (doc.cols - 1) / 2) - o, r = Math.round(y / g.step + (doc.rows - 1) / 2) - o;
+      const cfg = brushAt(1), erase = ui.tool === 'erase' || (ui.tool === 'pixel' && drag.removing);
+      for (let dr = 0; dr < n; dr++) for (let dc = 0; dc < n; dc++) { const p = at(c + dc, r + dr); if (p) setDot(dots, p, cfg, erase); }
+    } else if (ui.tool === 'pixel') { const p = nearest(x, y); if (p) setDot(dots, p, brushAt(pressure), drag.removing); }
     else near(x, y, brushPx(), p => setDot(dots, p, brushAt(pressure), ui.tool === 'erase'));
   }
 }
@@ -312,7 +396,7 @@ function shapeCells(tool, a, b) {
 }
 function neighbours(p) {
   const g = grid(), out = [];
-  if (doc.topology === 'ortho' || doc.topology === 'radial') {
+  if (isPixel() || doc.topology === 'ortho' || doc.topology === 'radial') {
     [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dc, dr]) => {
       const q = at(doc.topology === 'radial' ? (p.c + dc + doc.cols) % doc.cols : p.c + dc, p.r + dr); if (q) out.push(q);
     });
@@ -320,7 +404,7 @@ function neighbours(p) {
   return out;
 }
 function flood(start) {
-  const dots = layer().dots, sig = p => { const d = dots.get(p.c + ',' + p.r); return d ? d.color + d.shape : ''; };
+  const dots = layer().dots, sig = p => { const d = dots.get(p.c + ',' + p.r); return d ? d.color + (isPixel() ? '' : d.shape) : ''; };
   const target = sig(start), seen = new Set([start]), todo = [start], cells = [];
   while (todo.length) {
     const p = todo.pop(); cells.push(p);
@@ -439,7 +523,7 @@ canvas.addEventListener('pointerdown', e => {
   if (ui.tool === 'fill') { if (p) { flood(p); drag.dirty = true; } }
   else if (ui.tool === 'line' || ui.tool === 'rect' || ui.tool === 'ellipse') { drag.mode = 'shape'; drag.end = p; previewShape(); }
   else {
-    drag.removing = ui.tool === 'pixel' && p && layer().dots.has(p.c + ',' + p.r) && layer().dots.get(p.c + ',' + p.r).color === ui.brush.color && layer().dots.get(p.c + ',' + p.r).shape === ui.brush.shape;
+    drag.removing = ui.tool === 'pixel' && p && layer().dots.has(p.c + ',' + p.r) && layer().dots.get(p.c + ',' + p.r).color === ui.brush.color && (isPixel() || layer().dots.get(p.c + ',' + p.r).shape === ui.brush.shape);
     stroke(sp, sp, pressureOf(e)); drag.dirty = true; hover = null;
   }
   render();
@@ -471,11 +555,11 @@ canvas.addEventListener('pointermove', e => {
     view.zoom = zoom; view.angle = deg;
     view.x = cx - box.left - vw / 2 - k * (ox * Math.cos(rot) - oy * Math.sin(rot));
     view.y = cy - box.top - vh / 2 - k * (ox * Math.sin(rot) + oy * Math.cos(rot));
-    badges(); return render();
+    badges(); return renderView();
   }
-  if (drag?.mode === 'pan' && me) { view.x = e.clientX - drag.x; view.y = e.clientY - drag.y; return render(); }
+  if (drag?.mode === 'pan' && me) { view.x = e.clientX - drag.x; view.y = e.clientY - drag.y; return renderView(); }
   const sp = toSheet(e);
-  if (!drag || !me) { if (e.pointerType !== 'touch') { hover = nearest(sp.x, sp.y); render(); } return; }
+  if (!drag || !me) { if (e.pointerType !== 'touch') { hover = nearest(sp.x, sp.y); renderView(); } return; }
   const p = nearest(sp.x, sp.y);
   if (drag.mode === 'stamp') hover = p;
   else if (drag.mode === 'select' && p) { selection.c1 = p.c; selection.r1 = p.r; }
@@ -521,7 +605,7 @@ canvas.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) view.zoom = clamp(view.zoom * Math.exp(-e.deltaY * .005), .05, 8);
   else { view.x -= e.deltaX; view.y -= e.deltaY; }
-  badges(); render();
+  badges(); renderView();
 }, { passive: false });
 ['gesturestart', 'gesturechange', 'contextmenu'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 
@@ -617,16 +701,16 @@ function paneDot() {
   const p = (label, key, min, max, fmt, mul = 1) => slider(label, Math.round(b[key] * mul), min, max, 1, fmt, v => setParam(key, v / mul), endParam);
   preview = el('canvas', { width: 192, height: 192, style: 'width:96px;height:96px;border-radius:24px;align-self:center;flex:none;border:1px solid var(--line)' });
   return [
-    preview,
-    sec('Forma', el('div', { class: 'shapes' }, Geo.SHAPES.map(s => el('button', { class: b.shape === s ? 'on' : '', 'aria-label': s, html: shapeIcon(s), onclick: () => {
+    !isPixel() && preview,
+    !isPixel() && sec('Forma', el('div', { class: 'shapes' }, Geo.SHAPES.map(s => el('button', { class: b.shape === s ? 'on' : '', 'aria-label': s, html: shapeIcon(s), onclick: () => {
       if (s === 'svg') return svgSheet();
       setParam('shape', s); endParam(); renderPanel(); } })))),
     sec('Colore', swatches([...INKS, ...recent], b.color, setColor, () => colorSheet('Colore punto', ui.brush.color, setColor))),
     el('div', { class: 'rows' }, toggle('Modifica tutto il disegno', ui.scopeAll, v => { ui.scopeAll = v; saveUI(); })),
-    sec('Misura', p('Grandezza', 'scale', 10, 180, pct, 100), p('Rotazione', 'rotation', -180, 180, v => v + '°'), p('Allungamento', 'aspect', 30, 200, v => (v / 100).toFixed(2), 100)),
-    sec('Effetti', p('Fusione liquida', 'gooey', 0, 100, pct), p('Stella / poligono', 'collapse', -100, 100, pct), p('Punte', 'points', 3, 12, String),
+    !isPixel() && sec('Misura', p('Grandezza', 'scale', 10, 180, pct, 100), p('Rotazione', 'rotation', -180, 180, v => v + '°'), p('Allungamento', 'aspect', 30, 200, v => (v / 100).toFixed(2), 100)),
+    !isPixel() && sec('Effetti', p('Fusione liquida', 'gooey', 0, 100, pct), p('Stella / poligono', 'collapse', -100, 100, pct), p('Punte', 'points', 3, 12, String),
       p('Mix di forme', 'mix', 0, 100, pct), p('Grandezza casuale', 'jitter', 0, 100, pct), p('Rotazione casuale', 'spin', 0, 100, pct)),
-    sec('Pennelli', el('div', { class: 'list' }, library.map((item, i) => el('div', { class: 'item' }, thumb(item),
+    !isPixel() && sec('Pennelli', el('div', { class: 'list' }, library.map((item, i) => el('div', { class: 'item' }, thumb(item),
       el('button', { class: 'name', onclick: () => { ui.brush = cleanBrush(item); brushChanged(); renderPanel(); } }, item.name),
       el('button', { class: 'mini', 'aria-label': 'Elimina ' + item.name, onclick: () => { library.splice(i, 1); store.set('library', library); renderPanel(); } }, '×')))),
       button('Salva pennello', () => { library.push({ ...ui.brush, name: 'Pennello ' + (library.length + 1) }); store.set('library', library); renderPanel(); toast('Salvato'); }, 'full'))
@@ -637,18 +721,66 @@ function paneDot() {
 function regrid() { invalidateGrid(); render(); scheduleSave(); }
 function paneGrid() {
   const set = (k, v) => { doc[k] = v; regrid(); };
+  const px = isPixel(), radial = doc.topology === 'radial';
+  const type = v => {
+    const before = doc.topology;
+    doc.topology = v;
+    if (v === 'pixel') { doc.margin = 0; doc.gridScale = 1; proportion(); }
+    else if (before === 'pixel' && !doc.margin) doc.margin = 48;
+    regrid(); renderPanel(); contextBar();
+  };
   return [
-    sec('Tipo', chips([['ortho', 'Quadrata'], ['brick', 'Sfalsata'], ['hex', 'Esagonale'], ['radial', 'Radiale']], doc.topology, v => { set('topology', v); renderPanel(); })),
-    sec('Celle', ...['cols', 'rows'].map(k => slider(k === 'cols' ? 'Colonne' : 'Righe', doc[k], 6, 128, 1, String, v => set(k, v))),
-      button('Proporziona al foglio', () => { proportion(); regrid(); renderPanel(); }, 'full')),
-    sec('Distanze', slider('Orizzontale', Math.round(doc.gapX * 100), 50, 200, 1, v => (v / 100).toFixed(2), v => set('gapX', v / 100)),
+    sec('Tipo', chips([['pixel', 'Pixel'], ['ortho', 'Punti'], ['brick', 'Sfalsata'], ['hex', 'Esagonale'], ['radial', 'Radiale']], doc.topology, type)),
+    sec('Celle', ...['cols', 'rows'].map(k => slider(k === 'cols' ? 'Colonne' : 'Righe', doc[k], 6, 160, 1, String, v => set(k, v))),
+      button(px ? 'Celle su tutto il foglio' : 'Proporziona al foglio', () => { proportion(); regrid(); renderPanel(); }, 'full')),
+    sec('Scala', slider('Scala griglia', Math.round(doc.gridScale * 100), 20, 300, 1, v => v + '%', v => set('gridScale', v / 100)),
+      button('Ingrandisci fino ai margini', fillSheet, 'full'),
+      !px && !radial && button('Aggiungi celle fino ai margini', addCells, 'full'),
+      !radial && button('Ritaglia foglio sulla griglia', cropSheet, 'full')),
+    !px && sec('Distanze', slider('Orizzontale', Math.round(doc.gapX * 100), 50, 200, 1, v => (v / 100).toFixed(2), v => set('gapX', v / 100)),
       slider('Verticale', Math.round(doc.gapY * 100), 50, 200, 1, v => (v / 100).toFixed(2), v => set('gapY', v / 100)),
       slider('Angolo', doc.gridAngle, -45, 45, 1, v => v + '°', v => set('gridAngle', v))),
     el('div', { class: 'rows' },
-      toggle('Simmetria sinistra/destra', ui.mirrorX, v => { ui.mirrorX = v; saveUI(); render(); }),
-      toggle('Simmetria sopra/sotto', ui.mirrorY, v => { ui.mirrorY = v; saveUI(); render(); }),
+      toggle('Simmetria sinistra/destra', ui.mirrorX, v => { ui.mirrorX = v; saveUI(); renderView(); }),
+      toggle('Simmetria sopra/sotto', ui.mirrorY, v => { ui.mirrorY = v; saveUI(); renderView(); }),
       toggle('Guide', prefs.guides, v => { prefs.guides = v; savePrefs(); render(); }))
   ];
+}
+// Ingombro della griglia, celle comprese
+function extent() {
+  const { pts, step } = grid();
+  let w = 0, h = 0;
+  for (const p of pts) { w = Math.max(w, Math.abs(p.x)); h = Math.max(h, Math.abs(p.y)); }
+  return [w * 2 + step, h * 2 + step];
+}
+function fillSheet() {
+  // due passate: la scala ingrandisce insieme celle e distanze, quindi l'aspetto non cambia
+  for (let i = 0; i < 2; i++) {
+    const [w, h] = extent();
+    doc.gridScale = clamp(doc.gridScale * Math.min((doc.sheetW - doc.margin * 2) / w, (doc.sheetH - doc.margin * 2) / h), .1, 10);
+    invalidateGrid();
+  }
+  regrid(); renderPanel();
+}
+function addCells() {
+  const { sx, sy, step } = grid(), ky = doc.topology === 'hex' ? .866 : 1, k = doc.gridScale;
+  const iw = doc.sheetW - doc.margin * 2, ih = doc.sheetH - doc.margin * 2;
+  const cols = clamp(Math.floor((iw - step) / sx) + 1, 6, 160), rows = clamp(Math.floor((ih - step) / (sy * ky)) + 1, 6, 160);
+  // le distanze sono relative al numero di celle: si ricalcolano per tenere lo stesso passo
+  const bx = iw / (cols - 1), by = ih / (rows - 1), scale = step / Math.min(bx, by);
+  doc.cols = cols; doc.rows = rows; doc.gridScale = scale; doc.gapX = sx / (bx * scale); doc.gapY = sy / (by * scale);
+  regrid(); renderPanel();
+}
+function cropSheet() {
+  const [w, h] = extent(), { sx, sy, step } = grid(), m = doc.margin;
+  const W = clamp(Math.round(w + m * 2), 200, 4096), H = clamp(Math.round(h + m * 2), 200, 4096);
+  const iw = Math.max(40, W - m * 2), ih = Math.max(40, H - m * 2);
+  if (isPixel()) doc.gridScale = step / Math.min(iw / doc.cols, ih / doc.rows);
+  else {
+    const bx = iw / (doc.cols - 1), by = ih / (doc.rows - 1), scale = step / Math.min(bx, by);
+    doc.gridScale = scale; doc.gapX = sx / (bx * scale); doc.gapY = sy / (by * scale);
+  }
+  doc.sheetW = W; doc.sheetH = H; regrid(); fit(); renderPanel();
 }
 function proportion() {
   const base = Math.max(doc.cols, doc.rows), ratio = doc.sheetH / doc.sheetW;
@@ -760,6 +892,7 @@ function paneLayers() {
 }
 const PANES = { dot: paneDot, grid: paneGrid, sheet: paneSheet, layers: paneLayers };
 function renderPanel() {
+  syncVsliders();
   const pane = $('#pane'), y = pane.scrollTop;
   pane.replaceChildren(...PANES[ui.tab]().filter(Boolean));
   pane.scrollTop = y;
@@ -775,7 +908,8 @@ function syncVsliders() {
   for (const [k, s] of Object.entries(VS)) {
     const t = $('#vs-' + k), v = s.get();
     t.firstElementChild.style.height = clamp((v - s.min) / (s.max - s.min) * 100, 4, 100) + '%';
-    t.nextElementSibling.textContent = s.fmt(v);
+    t.nextElementSibling.textContent = k === 'size' && isPixel() ? Math.max(1, Math.floor(v)) + ' px' : s.fmt(v);
+    t.parentElement.hidden = k === 'scale' && isPixel();
   }
 }
 for (const [k, s] of Object.entries(VS)) {
@@ -842,7 +976,7 @@ function serialize() {
   const styles = [], index = new Map();
   const id = d => { let i = index.get(d); if (i == null) { i = styles.push(d) - 1; index.set(d, i); } return i; };
   return { version: 5, sheetW: doc.sheetW, sheetH: doc.sheetH, margin: doc.margin, paperColor: doc.paper, cols: doc.cols, rows: doc.rows,
-    topology: doc.topology, gapX: doc.gapX, gapY: doc.gapY, gridAngle: doc.gridAngle, activeId: doc.activeId,
+    topology: doc.topology, gapX: doc.gapX, gapY: doc.gapY, gridAngle: doc.gridAngle, gridScale: doc.gridScale, activeId: doc.activeId,
     layers: doc.layers.map(l => ({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, dots: [...l.dots].map(([k, d]) => [k, id(d)]) })),
     styles };
 }
@@ -859,7 +993,7 @@ function deserialize(data) {
     opacity: num(l.opacity, 1, 0, 1), dots: new Map((l.dots || []).filter(x => /^-?\d+,-?\d+$/.test(x[0])).map(([k, v]) => [k, styleOf(v)])) }));
   return { sheetW: num(data.sheetW, 1200, 200, 4096), sheetH: num(data.sheetH, 1200, 200, 4096), margin: num(data.margin, 48, 0, 200),
     paper: cleanColor(data.paperColor, '#F5F4F0'), cols: Math.round(num(data.cols, 32, 6, 160)), rows: Math.round(num(data.rows, 32, 6, 160)),
-    topology: ['ortho', 'brick', 'hex', 'radial'].includes(data.topology) ? data.topology : 'ortho', gapX: num(data.gapX, 1, .5, 2), gapY: num(data.gapY, 1, .5, 2),
+    topology: ['pixel', 'ortho', 'brick', 'hex', 'radial'].includes(data.topology) ? data.topology : 'ortho', gapX: num(data.gapX, 1, .05, 10), gapY: num(data.gapY, 1, .05, 10), gridScale: num(data.gridScale, 1, .1, 10),
     gridAngle: num(data.gridAngle, 0, -45, 45), layers, activeId: layers.some(l => l.id === +data.activeId) ? +data.activeId : layers[0].id };
 }
 let dbp = null;
@@ -868,26 +1002,42 @@ function db(mode, fn) {
   return dbp.then(d => new Promise((res, rej) => { const t = d.transaction('works', mode), q = fn(t.objectStore('works')); t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error); }));
 }
 let saveT = null, dirty = false;
-function scheduleSave() { dirty = true; clearTimeout(saveT); saveT = setTimeout(save, 700); }
+function scheduleSave() { dirty = true; clearTimeout(saveT); saveT = setTimeout(save, 1800); }
 async function save() {
   clearTimeout(saveT);
   if (!dirty || busy()) { if (dirty) saveT = setTimeout(save, 700); return; }
   dirty = false;
   try {
-    const rec = { id: work.id, name: work.name, updated: Date.now(), thumb: artCanvas(Math.min(1, 320 / Math.max(doc.sheetW, doc.sheetH))).toDataURL('image/png'),
+    const rec = { id: work.id, name: work.name, updated: Date.now(), thumb: workThumb(),
       data: serialize(), underlay: underlay.src, opacity: underlay.opacity };
     await db('readwrite', s => s.put(rec)); store.set('last', work.id);
   } catch { dirty = true; toast('Salvataggio non riuscito'); }
 }
+// Anteprima per la galleria; con tanti punti bastano quadratini
+function workThumb() {
+  const f = Math.min(1, 320 / Math.max(doc.sheetW, doc.sheetH));
+  if (doc.layers.reduce((n, l) => n + l.dots.size, 0) < 2500) return artCanvas(f).toDataURL('image/png');
+  const c = el('canvas', { width: Math.round(doc.sheetW * f), height: Math.round(doc.sheetH * f) }), x = c.getContext('2d'), side = grid().step * f;
+  x.fillStyle = doc.paper; x.fillRect(0, 0, c.width, c.height);
+  for (const l of doc.layers) if (l.visible) l.dots.forEach((d, key) => {
+    const i = key.indexOf(','), p = at(+key.slice(0, i), +key.slice(i + 1));
+    if (!p) return;
+    const w = side * (isPixel() ? 1.1 : Math.min(1, d.scale));
+    x.fillStyle = d.color; x.fillRect((p.x + doc.sheetW / 2) * f - w / 2, (p.y + doc.sheetH / 2) * f - w / 2, w, w);
+  });
+  return c.toDataURL('image/png');
+}
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 window.addEventListener('pagehide', save);
 async function openWork(rec) {
+  artKey = '';
   work = { id: rec.id, name: rec.name };
   doc = deserialize(rec.data); history = []; future = []; selection = stamp = hover = null;
   await loadUnderlay(rec.underlay, rec.opacity);
   refreshAll(); store.set('last', work.id);
 }
 function refreshAll() {
+  artKey = '';
   invalidateGrid(); $('#work-name').textContent = work.name;
   $('#btn-undo').disabled = !history.length; $('#btn-redo').disabled = !future.length;
   fit(); renderPanel(); contextBar(); syncVsliders();
@@ -948,7 +1098,7 @@ function svgText(transparent) {
   const f = v => +v.toFixed(4), { sheetW: W, sheetH: H } = doc;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`];
   if (!transparent) out.push(`<rect width="${W}" height="${H}" fill="${doc.paper}"/>`);
-  out.push(`<g transform="translate(${W / 2} ${H / 2})">`);
+  out.push(`<g transform="translate(${W / 2} ${H / 2})"${isPixel() ? ' shape-rendering="crispEdges"' : ''}>`);
   for (const l of doc.layers) {
     if (!l.visible) continue;
     out.push(`<g opacity="${l.opacity}">`);
@@ -1010,13 +1160,14 @@ function mix(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i 
 function savePrefs() { store.set('prefs', prefs); }
 function applyTheme() {
   const bg = prefs.bg === 'custom' ? prefs.bgCustom : BGS[prefs.bg] || BGS.dark, light = !isDark(bg);
-  let accent = cleanColor(prefs.accent, '#E5A93B');
-  if (light) accent = mix(accent, '#000000', .42);
+  let tone = cleanColor(prefs.accent, '#E5A93B');
+  if (light) tone = mix(tone, '#000000', .42);
+  accent = tone;
   const s = document.documentElement.style;
   s.setProperty('--bg', bg);
   s.setProperty('--ink-rgb', light ? '24,22,20' : '245,242,235');
-  s.setProperty('--accent', accent);
-  s.setProperty('--on-accent', isDark(accent) ? '#ffffff' : '#121110');
+  s.setProperty('--accent', tone);
+  s.setProperty('--on-accent', isDark(tone) ? '#ffffff' : '#121110');
   s.setProperty('--bg-lights', prefs.bg === 'dark'
     ? 'radial-gradient(circle at 14% 18%,rgba(164,114,48,.22),transparent 48%),radial-gradient(circle at 84% 78%,rgba(142,68,46,.2),transparent 50%),radial-gradient(circle at 52% 45%,rgba(34,42,62,.34),transparent 65%)'
     : 'linear-gradient(transparent,transparent)');
