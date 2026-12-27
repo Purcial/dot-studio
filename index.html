@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dot Studio">
+<meta name="theme-color" content="#121110">
+<title>Dot Studio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <button class="btn" id="btn-gallery"><span class="ic" data-ic="grid"></span><span id="work-name">Senza titolo</span></button>
+    <div class="grow"></div>
+    <button class="btn ib" id="btn-undo" aria-label="Annulla" disabled><span class="ic" data-ic="undo"></span></button>
+    <button class="btn ib" id="btn-redo" aria-label="Ripeti" disabled><span class="ic" data-ic="redo"></span></button>
+    <button class="btn" id="btn-fit"><span id="zoom-label">100%</span></button>
+    <button class="btn ib" id="btn-focus" aria-label="Solo foglio"><span class="ic" data-ic="expand"></span></button>
+    <button class="btn ib" id="btn-settings" aria-label="Impostazioni"><span class="ic" data-ic="gear"></span></button>
+    <button class="btn ib" id="btn-panel" aria-label="Pannello"><span class="ic" data-ic="panel"></span></button>
+    <button class="btn primary" id="btn-export">Esporta</button>
+  </header>
+
+  <nav id="tools"></nav>
+
+  <main id="stage">
+    <canvas id="view"></canvas>
+    <div id="vsliders">
+      <div class="vs"><div class="vtrack" id="vs-size"><i></i></div><span></span></div>
+      <div class="vs"><div class="vtrack" id="vs-scale"><i></i></div><span></span></div>
+    </div>
+    <div id="context" hidden></div>
+    <button id="btn-unfocus" class="btn" hidden>Mostra comandi</button>
+  </main>
+
+  <aside id="panel">
+    <div class="tabs" id="tabs">
+      <button data-tab="dot" class="on">Punto</button>
+      <button data-tab="grid">Griglia</button>
+      <button data-tab="sheet">Foglio</button>
+      <button data-tab="layers">Livelli</button>
+    </div>
+    <div id="pane"></div>
+  </aside>
+</div>
+
+<div id="overlay" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="toast"></div>
+<div id="grain"></div>
+<input type="file" id="f-img" accept="image/*" hidden>
+<input type="file" id="f-svg" accept=".svg,image/svg+xml" hidden>
+<input type="file" id="f-proj" hidden>
+<script src="geometry.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
