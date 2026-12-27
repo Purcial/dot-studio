@@ -427,23 +427,6 @@ function curve(pts) {                  // curva morbida e monotona per punti [x,
 const CH = [['tutti', 'Tutti'], ['r', 'Rosso'], ['g', 'Verde'], ['b', 'Blu']];
 const onChannel = (s, ch, t) => { const id = lut(v => v); return ch === 'tutti' ? applyLut(s, t) : applyLut(s, ch === 'r' ? t : id, ch === 'g' ? t : id, ch === 'b' ? t : id); };
 
-def('tonalita', { name: 'Tonalità e saturazione', group: 'Colore', params: [R('hue', 'Tonalità', -180, 180, 0, '°'), R('sat', 'Saturazione', -100, 100, 25), R('vib', 'Vividezza', -100, 100, 0), R('temp', 'Temperatura', -100, 100, 0), R('tint', 'Tinta verde/magenta', -100, 100, 0), R('light', 'Luminosità', -100, 100, 0), O('colorize', 'Colora tutto', YESNO, 0), when(C('ink', 'Colore', '#c0603a'), p => p.colorize === 1)],
-  run(s, p) {                          // matrice di rotazione della tinta a luminanza costante, poi saturazione e vividezza
-    const a = p.hue * Math.PI / 180, co = Math.cos(a), si = Math.sin(a), sat = 1 + p.sat / 100, vib = p.vib / 100, ink = rgb(p.ink), il = .299 * ink[0] + .587 * ink[1] + .114 * ink[2];
-    const M = [.299 + .701 * co + .168 * si, .587 - .587 * co + .330 * si, .114 - .114 * co - .497 * si,
-      .299 - .299 * co - .328 * si, .587 + .413 * co + .035 * si, .114 - .114 * co + .292 * si,
-      .299 - .3 * co + 1.25 * si, .587 - .588 * co - 1.05 * si, .114 + .886 * co - .203 * si];
-    const gain = [1 + p.temp / 400 + p.tint / 800, 1 - p.tint / 400, 1 - p.temp / 400 + p.tint / 800], e = 2 ** (-p.light / 100);
-    const t = lut(v => v ** e);
-    return each(copy(s), (d, i) => {
-      let r = d[i] * gain[0], g = d[i + 1] * gain[1], b = d[i + 2] * gain[2];
-      if (p.hue) [r, g, b] = [M[0] * r + M[1] * g + M[2] * b, M[3] * r + M[4] * g + M[5] * b, M[6] * r + M[7] * g + M[8] * b];
-      const l = .299 * r + .587 * g + .114 * b, k = sat * (1 + vib * (1 - (Math.max(r, g, b) - Math.min(r, g, b)) / 255));
-      r = l + (r - l) * k; g = l + (g - l) * k; b = l + (b - l) * k;
-      if (p.colorize) { const u = clamp(l); const f = u < il ? u / il : (255 - u) / (255 - il), base = u < il ? 0 : 255; r = base + (ink[0] - base) * f; g = base + (ink[1] - base) * f; b = base + (ink[2] - base) * f; }
-      d[i] = t[clamp(r) | 0]; d[i + 1] = t[clamp(g) | 0]; d[i + 2] = t[clamp(b) | 0];
-    });
-  } });
 
 def('livelli', { name: 'Livelli', group: 'Colore', params: [O('ch', 'Canale', CH, 'tutti'), O('auto', 'Automatico', YESNO, 0), when(R('black', 'Punto nero', 0, 254, 20), p => p.auto !== 1), when(R('white', 'Punto bianco', 1, 255, 235), p => p.auto !== 1), R('gamma', 'Mezzi toni', -100, 100, 0), R('lo', 'Uscita minima', 0, 255, 0), R('hi', 'Uscita massima', 0, 255, 255)],
   run(s, p) {
@@ -456,30 +439,9 @@ def('livelli', { name: 'Livelli', group: 'Colore', params: [O('ch', 'Canale', CH
 
 const CURVE = { mia: null, contrasto: [0, 18, 50, 82, 100], morbida: [8, 30, 52, 72, 92], opaca: [14, 26, 50, 75, 94], solare: [0, 70, 100, 70, 0], inverti: [100, 75, 50, 25, 0], notte: [0, 10, 28, 60, 95] };
 const own = p => p.preset === 'mia';
-def('curve', { name: 'Curve', group: 'Colore', params: [O('ch', 'Canale', CH, 'tutti'), O('preset', 'Curva', [['mia', 'Personale'], ['contrasto', 'Contrasto a S'], ['morbida', 'Morbida'], ['opaca', 'Opaca'], ['notte', 'Cupa'], ['solare', 'Solarizzata'], ['inverti', 'Negativo']], 'mia'),
-    when(R('p0', 'Nero', 0, 100, 0), own), when(R('p1', 'Ombre', 0, 100, 18), own), when(R('p2', 'Mezzi toni', 0, 100, 50), own), when(R('p3', 'Luci', 0, 100, 82), own), when(R('p4', 'Bianco', 0, 100, 100), own), R('amount', 'Quantità', 0, 100, 100, '%')],
-  run(s, p) {
-    const y = CURVE[p.preset] || [p.p0, p.p1, p.p2, p.p3, p.p4], f = curve(y.map((v, i) => [i / 4, v / 100])), a = p.amount / 100;
-    return onChannel(s, p.ch, lut(v => v + (f(v) - v) * a));
-  } });
 
 const GRADS = { alba: ['#1b1f4a', '#6b2d73', '#e0525a', '#ffa552', '#fff0c2'], termico: ['#05010f', '#3b0f8f', '#c81d77', '#ff7a00', '#ffe600', '#ffffff'], acido: ['#12002e', '#ff2bd6', '#00e5ff', '#d9ff00'], rame: ['#140a08', '#5c2a1c', '#c46b3b', '#f3d2a8'], oceano: ['#03121f', '#0f4c6b', '#27a3a0', '#e8f6e9'], foglia: ['#0d1a12', '#2e5d3a', '#a3b84c', '#f7f0c6'], pop: ['#23135e', '#e8352e', '#ffd000', '#fdf6e3'], argento: ['#0e0f12', '#4a4f59', '#a9b0bb', '#f6f7f9'] };
 const stop = (i, c) => when(C('s' + i, 'Colore ' + i, c), p => p.preset === 'mio' && p.n >= i);
-def('mappagradiente', { name: 'Mappa sfumata', group: 'Colore', params: [O('preset', 'Sfumatura', [['alba', 'Alba'], ['termico', 'Termico'], ['acido', 'Acido'], ['rame', 'Rame'], ['oceano', 'Oceano'], ['foglia', 'Foglia'], ['pop', 'Pop'], ['argento', 'Argento'], ['auto', "Dall'immagine"], ['mio', 'Personale']], 'alba'),
-    when(R('n', 'Numero di colori', 2, 6, 4), p => p.preset === 'mio' || p.preset === 'auto'), stop(1, '#141433'), stop(2, '#7a2a6e'), stop(3, '#ee6c4d'), stop(4, '#f6e7b0'), stop(5, '#bfe3ff'), stop(6, '#ffffff'),
-    O('invert', 'Inverti', YESNO, 0), O('hard', 'Passaggi', [[0, 'Sfumati'], [1, 'Netti']], 0), R('cycles', 'Ripetizioni', 1, 6, 1), R('shift', 'Centro', -100, 100, 0), R('mix', 'Quantità', 0, 100, 100, '%')],
-  run(s, p) {
-    let stops = p.preset === 'mio' ? [p.s1, p.s2, p.s3, p.s4, p.s5, p.s6].slice(0, p.n).map(rgb) : p.preset === 'auto' ? autoPalette(s, p.n) : GRADS[p.preset].map(rgb);
-    if (p.invert) stops = stops.slice().reverse();
-    const lab = stops.map(c => okLab(c[0], c[1], c[2])), e = 2 ** (-p.shift / 100), map = [];
-    for (let v = 0; v < 256; v++) {
-      let t = (v / 255) ** e * p.cycles; if (p.cycles > 1) { const q = t % 2; t = q > 1 ? 2 - q : q; }   // andata e ritorno: nessuno stacco
-      if (p.hard) map[v] = stops[Math.min(stops.length - 1, t * stops.length | 0)];
-      else { const x = t * (stops.length - 1), i = Math.min(stops.length - 2, x | 0), u = x - i; map[v] = fromOk(...[0, 1, 2].map(c => lab[i][c] + (lab[i + 1][c] - lab[i][c]) * u)); }
-    }
-    const a = p.mix / 100;
-    return each(copy(s), (d, i) => { const c = map[lum(d, i) + .5 | 0]; for (let j = 0; j < 3; j++) d[i + j] += (c[j] - d[i + j]) * a; });
-  } });
 
 const zone = z => p => p.zone === z;
 const bal = (z, name) => [['r', 'Ciano / Rosso'], ['g', 'Magenta / Verde'], ['b', 'Giallo / Blu']].map(([c, label]) => when(R(z + c, label + ' · ' + name, -100, 100, z === 'o' && c === 'b' ? 30 : z === 'l' && c === 'r' ? 30 : 0), zone(z)));
@@ -556,4 +518,4 @@ def('miscela', { name: 'Miscela canali', group: 'Colore', params: [O('swap', 'Sc
     });
   } });
 
-})((id, fx) => { if (['motivo', 'modulazione', 'dithercanali', 'tonalita', 'curve', 'mappagradiente', 'bilanciamento', 'pellicola', 'miscela'].includes(id)) reg(id, fx); }))(def);
+})((id, fx) => { if (['motivo', 'modulazione', 'dithercanali', 'bilanciamento', 'pellicola', 'miscela'].includes(id)) reg(id, fx); }))(def);

@@ -70,26 +70,6 @@ def('specchio', { name: 'Specchio', group: 'Distorsioni', params: [O('axis', 'As
       return remapSmooth(s, (x, y) => { const dx = x - cx, dy = y - cy; return [col((Math.atan2(dy, dx) + Math.PI / 2) / TAU + rot), mirror(Math.hypot(dx, dy) / Rm * (h - 1), h)]; });
     } });
 
-  def('pianeta', { name: 'Piccolo pianeta', group: 'Distorsioni', params: [O('type', 'Forma', [['pianeta', 'Pianeta'], ['tunnel', 'Tunnel']], 'pianeta'), R('size', 'Grandezza', 10, 200, 45, '%'), R('angle', 'Rotazione', 0, 360, 0, '°'), R('twist', 'Torsione', -100, 100, 0), O('seam', 'Cucitura', [[1, 'A specchio'], [0, 'Sfumata']], 0), ...XY],
-    run(s, p) {
-      const { w, h } = s, cx = w * p.x / 100, cy = h * p.y / 100, Rm = Math.min(w, h) * p.size / 200, rot = p.angle / 360, tw = p.twist / 100;
-      const map = (t, lat) => { let v = p.type === 'tunnel' ? lat : 1 - lat; return [t * (w - 1), v * (h - 1)]; };
-      const at = (x, y, off) => {                       // proiezione stereografica
-        const dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy), lat = 2 * Math.atan(r / Rm) / Math.PI;
-        let t = wrap((Math.atan2(dy, dx) - Math.PI / 2) / TAU + rot + lat * tw + off, 1);
-        if (p.seam) t = 1 - Math.abs(2 * t - 1);
-        return map(t, Math.min(1, lat));
-      };
-      const o = remapSmooth(s, (x, y) => at(x, y, 0));
-      if (!p.seam) {                                    // sfuma il taglio con la copia ruotata di mezzo giro
-        const o2 = remapSmooth(s, (x, y) => at(x, y, .5));
-        for (let y = 0, q = 0; y < h; y++) for (let x = 0; x < w; x++, q += 4) {
-          const dx = x - cx, dy = y - cy, lat = 2 * Math.atan(Math.hypot(dx, dy) / Rm) / Math.PI, t = wrap((Math.atan2(dy, dx) - Math.PI / 2) / TAU + rot + lat * tw, 1), d = Math.min(t, 1 - t);
-          if (d < .12) { let m = 1 - d / .12; m = m * m * (3 - 2 * m); for (let c = 0; c < 3; c++) o.data[q + c] += (o2.data[q + c] - o.data[q + c]) * m; }
-        }
-      }
-      return o;
-    } });
 
   def('strisce', { name: 'Stiramento a strisce', group: 'Distorsioni', params: [O('mode', 'Tipo', [['tira', 'Tira da una linea'], ['bande', 'Strisce sfalsate'], ['fessura', 'Ripeti strisce']], 'tira'), O('dir', 'Direzione', [['v', 'Verticale'], ['h', 'Orizzontale']], 'v'), R('pos', 'Da dove', 0, 100, 55, '%'), when(R('width', 'Larghezza strisce', 2, 200, 24), p => p.mode !== 'tira'), R('vary', 'Irregolarità', 0, 100, 20, '%'), R('seed', 'Variante', 1, 50, 6)],
     run(s, p, k) {
@@ -218,4 +198,4 @@ def('specchio', { name: 'Specchio', group: 'Distorsioni', params: [O('axis', 'As
     } });
 }
 
-})((id, fx) => { if (['pianeta', 'cilindro', 'bandiera', 'mosso', 'radiale'].includes(id)) reg(id, fx); }))(def);
+})((id, fx) => { if (['cilindro', 'bandiera', 'mosso', 'radiale'].includes(id)) reg(id, fx); }))(def);

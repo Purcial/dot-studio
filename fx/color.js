@@ -29,18 +29,28 @@ function colRamp(stops, oklab) {      // stops [[posizione 0..1, '#hex']] -> tab
 const COL_MAPS = {
   tramonto: ['#1b1140', '#7a1f6c', '#e2474b', '#ffa552', '#ffeec2'], cianotipo: ['#06182f', '#12407a', '#4f86b8', '#eef1e6'],
   seppia: ['#1c120b', '#6b4a2f', '#c2a077', '#f6ecd8'], termica: ['#05031a', '#4b0c8a', '#c2185b', '#ff7a00', '#ffe14d', '#ffffff'],
-  acido: ['#14002e', '#6a00ff', '#00e0a4', '#e8ff3a'], petrolio: ['#04151a', '#0e5c63', '#e0785a', '#f7e3c4']
+  acido: ['#14002e', '#6a00ff', '#00e0a4', '#e8ff3a'], petrolio: ['#04151a', '#0e5c63', '#e0785a', '#f7e3c4'],
+  alba: ['#1b1f4a', '#6b2d73', '#e0525a', '#ffa552', '#fff0c2'], rame: ['#140a08', '#5c2a1c', '#c46b3b', '#f3d2a8'], oceano: ['#03121f', '#0f4c6b', '#27a3a0', '#e8f6e9'],
+  foglia: ['#0d1a12', '#2e5d3a', '#a3b84c', '#f7f0c6'], pop: ['#23135e', '#e8352e', '#ffd000', '#fdf6e3'], argento: ['#0e0f12', '#4a4f59', '#a9b0bb', '#f6f7f9']
 };
 
-def('duotono', { name: 'Mappa colore', group: 'Colore', params: [O('map', 'Mappa', [['mia', 'Mia'], ['tramonto', 'Tramonto'], ['cianotipo', 'Cianotipo'], ['seppia', 'Seppia'], ['termica', 'Termica'], ['acido', 'Acido'], ['petrolio', 'Petrolio']], 'mia'),
-    when(C('dark', 'Ombre', '#1d2a6d'), p => p.map === 'mia'), when(C('mid', 'Mezzi toni', '#d9462f'), p => p.map === 'mia'), when(C('light', 'Luci', '#f6e7b0'), p => p.map === 'mia'),
-    R('pos', 'Centro', 10, 90, 50, '%'), O('mix', 'Sfumatura', [['oklab', 'Morbida'], ['rgb', 'Classica']], 'oklab'), O('rev', 'Inverti', YESNO, 0), R('amount', 'Quantità', 0, 100, 100, '%')],
+const COL_N = (i, c) => when(C('c' + i, 'Colore ' + i, c), p => p.map === 'mia' && p.n >= i);
+def('duotono', { name: 'Mappa colore', group: 'Colore', params: [O('map', 'Mappa', [['mia', 'Mia'], ['auto', 'Dalla foto'], ['tramonto', 'Tramonto'], ['alba', 'Alba'], ['cianotipo', 'Cianotipo'], ['seppia', 'Seppia'], ['termica', 'Termica'], ['acido', 'Acido'], ['petrolio', 'Petrolio'], ['rame', 'Rame'], ['oceano', 'Oceano'], ['foglia', 'Foglia'], ['pop', 'Pop'], ['argento', 'Argento']], 'mia'),
+    when(R('n', 'Numero di colori', 2, 6, 3), p => p.map === 'mia' || p.map === 'auto'), when(C('dark', 'Ombre', '#1d2a6d'), p => p.map === 'mia'), when(C('mid', 'Colore 2', '#d9462f'), p => p.map === 'mia'), when(C('light', 'Colore 3', '#f6e7b0'), p => p.map === 'mia' && p.n >= 3), COL_N(4, '#f6e7b0'), COL_N(5, '#bfe3ff'), COL_N(6, '#ffffff'),
+    R('pos', 'Centro', 10, 90, 50, '%'), O('mix', 'Sfumatura', [['oklab', 'Morbida'], ['rgb', 'Classica']], 'oklab'), O('hard', 'Passaggi', [[0, 'Sfumati'], [1, 'Netti']], 0), R('cycles', 'Ripetizioni', 1, 6, 1), O('rev', 'Inverti', YESNO, 0), R('amount', 'Quantità', 0, 100, 100, '%')],
   run(s, p) {
-    const cols = p.map === 'mia' ? [p.dark, p.mid, p.light] : COL_MAPS[p.map].slice(), n = cols.length - 1;
+    const hex = c => '#' + c.map(v => Math.round(clamp(v)).toString(16).padStart(2, '0')).join('');
+    const cols = p.map === 'mia' ? [p.dark, p.mid, p.light, p.c4, p.c5, p.c6].slice(0, p.n) : p.map === 'auto' ? colExtract(s, p.n).slice().sort((a, b) => a[0] - b[0]).map(c => hex(colToRgb(c))) : COL_MAPS[p.map].slice(), n = cols.length - 1;
     if (p.rev) cols.reverse();
-    const c = p.pos / 100, stops = cols.map((h, i) => { const x = i / n; return [x < .5 ? x * 2 * c : c + (x - .5) * 2 * (1 - c), h]; });
-    const t = colRamp(stops, p.mix === 'oklab'), a = p.amount / 100;
-    return each(copy(s), (d, i) => { const j = (lum(d, i) * 1023 / 255 + .5 | 0) * 3; d[i] += (t[j] - d[i]) * a; d[i + 1] += (t[j + 1] - d[i + 1]) * a; d[i + 2] += (t[j + 2] - d[i + 2]) * a; d[i + 3] = 255; });
+    const c = p.pos / 100, many = p.cycles > 1, at = x => many ? x : x < .5 ? x * 2 * c : c + (x - .5) * 2 * (1 - c), warp = x => x < c ? x / c * .5 : .5 + (x - c) / (1 - c) * .5, t = colRamp(cols.map((h, i) => [at(i / n), h]), p.mix === 'oklab'), a = p.amount / 100, flat = cols.map(rgb);
+    const map = new Uint8ClampedArray(1024 * 3);
+    for (let v = 0; v < 1024; v++) {
+      let u = v / 1023; if (many) { u = warp(u) * p.cycles; const q = u % 2; u = q > 1 ? 2 - q : q; }   // andata e ritorno: nessuno stacco
+      const j = (u * 1023 + .5 | 0) * 3;
+      if (p.hard) { const x = many ? u : warp(u); map.set(flat[Math.min(n, x * (n + 1) | 0)], v * 3); }
+      else for (let k = 0; k < 3; k++) map[v * 3 + k] = t[j + k];
+    }
+    return each(copy(s), (d, i) => { const j = (lum(d, i) * 1023 / 255 + .5 | 0) * 3; d[i] += (map[j] - d[i]) * a; d[i + 1] += (map[j + 1] - d[i + 1]) * a; d[i + 2] += (map[j + 2] - d[i + 2]) * a; d[i + 3] = 255; });
   } });
 
 def('posterizza', { name: 'Posterizza', group: 'Colore', params: [R('levels', 'Livelli', 2, 12, 4), O('on', 'Agisce su', [['rgb', 'Colori'], ['luce', 'Solo luce']], 'rgb'), R('smooth', 'Ammorbidisci', 0, 20, 0)],
@@ -70,22 +80,31 @@ function colCurve(pts) {              // curva monotona (Fritsch-Carlson) -> tab
   return out;
 }
 
-def('livelli', { name: 'Livelli e curve', group: 'Colore', params: [R('black', 'Punto nero', 0, 120, 0), R('white', 'Punto bianco', 135, 255, 255), R('gamma', 'Mezzitoni', -100, 100, 0),
-    R('sh', 'Curva ombre', -100, 100, 0), R('md', 'Curva medi', -100, 100, 0), R('hi', 'Curva luci', -100, 100, 0), R('lo', 'Uscita minima', 0, 120, 0), R('up', 'Uscita massima', 135, 255, 255),
-    O('ch', 'Canale', [['tutti', 'Tutti'], ['r', 'Rosso'], ['g', 'Verde'], ['b', 'Blu']], 'tutti')],
+const COL_CURVE = { contrasto: [0, 18, 50, 82, 100], morbida: [8, 30, 52, 72, 92], opaca: [14, 26, 50, 75, 94], notte: [0, 10, 28, 60, 95], solare: [0, 70, 100, 70, 0], inverti: [100, 75, 50, 25, 0] };
+const colOwn = (k, label, d) => when(R(k, label, 0, 100, d), p => p.preset === 'mia');
+def('livelli', { name: 'Livelli e curve', group: 'Colore', params: [O('ch', 'Canale', [['tutti', 'Tutti'], ['r', 'Rosso'], ['g', 'Verde'], ['b', 'Blu']], 'tutti'), O('auto', 'Automatico', YESNO, 0),
+    when(R('black', 'Punto nero', 0, 254, 0), p => p.auto !== 1), when(R('white', 'Punto bianco', 1, 255, 255), p => p.auto !== 1), R('gamma', 'Mezzitoni', -100, 100, 0),
+    O('preset', 'Curva', [['mia', 'Personale'], ['contrasto', 'Contrasto a S'], ['morbida', 'Morbida'], ['opaca', 'Opaca'], ['notte', 'Cupa'], ['solare', 'Solarizzata'], ['inverti', 'Negativo']], 'mia'),
+    colOwn('p0', 'Curva nero', 0), colOwn('p1', 'Curva ombre', 25), colOwn('p2', 'Curva medi', 50), colOwn('p3', 'Curva luci', 75), colOwn('p4', 'Curva bianco', 100), R('amount', 'Quantità curva', 0, 100, 100, '%'),
+    R('lo', 'Uscita minima', 0, 255, 0), R('up', 'Uscita massima', 0, 255, 255)],
   run(s, p) {
-    const curve = colCurve([[0, 0], [.25, .25 + p.sh / 500], [.5, .5 + p.md / 500], [.75, .75 + p.hi / 500], [1, 1]]), g = 2 ** (-p.gamma / 60), t = new Uint8ClampedArray(256);
-    for (let i = 0; i < 256; i++) { const u = Math.min(1, Math.max(0, (i - p.black) / (p.white - p.black))) ** g, c = Math.min(1, Math.max(0, curve[u * 255 + .5 | 0])); t[i] = p.lo + c * (p.up - p.lo); }
+    let black = p.black, white = p.white;
+    if (p.auto) { const hist = new Uint32Array(256), d = s.data; for (let i = 0; i < d.length; i += 4) hist[lum(d, i) | 0]++; const cut = d.length / 4 * .005; let n = 0; for (black = 0; black < 254 && (n += hist[black]) < cut; black++); n = 0; for (white = 255; white > 1 && (n += hist[white]) < cut; white--); }
+    white = Math.max(white, black + 1);
+    const curve = colCurve((COL_CURVE[p.preset] || [p.p0, p.p1, p.p2, p.p3, p.p4]).map((v, i) => [i / 4, v / 100])), g = 2 ** (-p.gamma / 60), a = p.amount / 100, t = new Uint8ClampedArray(256);
+    for (let i = 0; i < 256; i++) { const u = Math.min(1, Math.max(0, (i - black) / (white - black))) ** g, c = Math.min(1, Math.max(0, u + (curve[u * 255 + .5 | 0] - u) * a)); t[i] = p.lo + c * (p.up - p.lo); }
     const list = p.ch === 'tutti' ? [0, 1, 2] : ['rgb'.indexOf(p.ch)];
     return each(copy(s), (d, i) => { for (const c of list) d[i + c] = t[d[i + c]]; d[i + 3] = 255; });
   } });
 
-def('tinta', { name: 'Tinta e saturazione', group: 'Colore', params: [R('hue', 'Tinta', -180, 180, 0, '°'), R('sat', 'Saturazione', -100, 100, 0), R('vib', 'Vividezza', -100, 100, 0), R('light', 'Luminosità', -100, 100, 0), R('temp', 'Temperatura', -100, 100, 0), R('tint', 'Verde / magenta', -100, 100, 0)],
+def('tinta', { name: 'Tinta e saturazione', group: 'Colore', params: [R('hue', 'Tinta', -180, 180, 0, '°'), R('sat', 'Saturazione', -100, 100, 0), R('vib', 'Vividezza', -100, 100, 0), R('light', 'Luminosità', -100, 100, 0), R('temp', 'Temperatura', -100, 100, 0), R('tint', 'Verde / magenta', -100, 100, 0), O('colorize', 'Colora tutto', YESNO, 0), when(C('ink', 'Colore', '#c0603a'), p => p.colorize === 1)],
   run(s, p) {
-    const a = p.hue * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a), sat = 1 + p.sat / 100, vib = p.vib / 100, dl = p.light / 300, warm = p.temp / 1500, mag = p.tint / 1500;
+    const ink = colOf(p.ink), a = p.hue * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a), sat = 1 + p.sat / 100, vib = p.vib / 100, dl = p.light / 300, warm = p.temp / 1500, mag = p.tint / 1500;
     return each(copy(s), (d, i) => {
       const v = colLab(COL_LIN[d[i]], COL_LIN[d[i + 1]], COL_LIN[d[i + 2]]), k = sat * Math.max(0, 1 + vib * (1 - Math.min(1, Math.hypot(v[1], v[2]) / .2)));
-      const c = colRgbLin(v[0] + dl, (v[1] * cs - v[2] * sn) * k + mag, (v[1] * sn + v[2] * cs) * k + warm);
+      let L = v[0] + dl, A = (v[1] * cs - v[2] * sn) * k + mag, B = (v[1] * sn + v[2] * cs) * k + warm;
+      if (p.colorize) { const u = Math.max(0, Math.min(1, L < ink[0] ? L / ink[0] : (1 - L) / (1 - ink[0]))); A = ink[1] * u; B = ink[2] * u; }
+      const c = colRgbLin(L, A, B);
       d[i] = colEnc(c[0]); d[i + 1] = colEnc(c[1]); d[i + 2] = colEnc(c[2]); d[i + 3] = 255;
     });
   } });

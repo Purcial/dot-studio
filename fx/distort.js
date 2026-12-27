@@ -72,8 +72,31 @@
       return remap(s, (x, y) => [mx(x), my(y)]);
     } });
 
-  def('polare', { name: 'Polare', group: 'Distorsioni', params: [O('mode', 'Verso', [['cerchio', 'In cerchio'], ['striscia', 'A striscia']], 'cerchio'), R('angle', 'Rotazione', 0, 360, 90, '°'), R('zoom', 'Zoom', 30, 250, 100, '%'), ...XY],
+  const isPlanet = p => p.mode === 'pianeta' || p.mode === 'tunnel';
+  function planet(s, p) {
+    const TAU = Math.PI * 2, mod = (v, n) => ((v % n) + n) % n;
+      const { w, h } = s, cx = w * p.x / 100, cy = h * p.y / 100, Rm = Math.min(w, h) * p.size / 200, rot = p.angle / 360, tw = p.twist / 100;
+      const map = (t, lat) => { let v = p.mode === 'tunnel' ? lat : 1 - lat; return [t * (w - 1), v * (h - 1)]; };
+      const at = (x, y, off) => {                       // proiezione stereografica
+        const dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy), lat = 2 * Math.atan(r / Rm) / Math.PI;
+        let t = mod((Math.atan2(dy, dx) - Math.PI / 2) / TAU + rot + lat * tw + off, 1);
+        if (p.seam) t = 1 - Math.abs(2 * t - 1);
+        return map(t, Math.min(1, lat));
+      };
+      const o = remapSmooth(s, (x, y) => at(x, y, 0));
+      if (!p.seam) {                                    // sfuma il taglio con la copia ruotata di mezzo giro
+        const o2 = remapSmooth(s, (x, y) => at(x, y, .5));
+        for (let y = 0, q = 0; y < h; y++) for (let x = 0; x < w; x++, q += 4) {
+          const dx = x - cx, dy = y - cy, lat = 2 * Math.atan(Math.hypot(dx, dy) / Rm) / Math.PI, t = mod((Math.atan2(dy, dx) - Math.PI / 2) / TAU + rot + lat * tw, 1), d = Math.min(t, 1 - t);
+          if (d < .12) { let m = 1 - d / .12; m = m * m * (3 - 2 * m); for (let c = 0; c < 3; c++) o.data[q + c] += (o2.data[q + c] - o.data[q + c]) * m; }
+        }
+      }
+      return o;
+  }
+  def('polare', { name: 'Polare e pianeta', group: 'Distorsioni', params: [O('mode', 'Verso', [['cerchio', 'In cerchio'], ['striscia', 'A striscia'], ['pianeta', 'Piccolo pianeta'], ['tunnel', 'Tunnel']], 'cerchio'), R('angle', 'Rotazione', 0, 360, 90, '°'),
+      when(R('zoom', 'Zoom', 30, 250, 100, '%'), p => !isPlanet(p)), when(R('size', 'Grandezza', 10, 200, 45, '%'), isPlanet), when(R('twist', 'Torsione', -100, 100, 0), isPlanet), when(O('seam', 'Cucitura', [[1, 'A specchio'], [0, 'Sfumata']], 0), isPlanet), ...XY],
     run(s, p) {
+      if (isPlanet(p)) return planet(s, p);
       const { w, h } = s, cx = w * p.x / 100, cy = h * p.y / 100, rot = p.angle * Math.PI / 180, max = Math.hypot(w, h) / 2 * 100 / p.zoom, T = 2 * Math.PI;
       if (p.mode === 'striscia') return warp(s, (x, y) => { const a = x / w * T + rot, r = y / h * max; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; }, 'specchio');
       return warp(s, (x, y) => {

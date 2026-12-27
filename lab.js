@@ -15,7 +15,19 @@ window.Lab = (api) => {
     'Incisione': () => [make('regola', { contrast: 20 }), make('disturbo', { amount: 8, size: 60 }), make('retino', { shape: 'linee', size: 9, angle: 20 })]
   };
 
-  const clean = list => (Array.isArray(list) ? list : []).filter(f => DEFS[f?.type]).map(f => ({ ...make(f.type, f.p), on: f.on !== false, opacity: f.opacity ?? 100, blend: f.blend || 'normal', mask: f.mask || null }));
+  // effetti uniti: le pile e i preset salvati prima passano al nuovo effetto con gli stessi valori
+  const MOVED = {
+    tonalita: p => ['tinta', { ...p, hue: -p.hue || 0 }],   // il vecchio effetto ruotava la tinta al contrario
+    curve: p => ['livelli', p],
+    livelli: p => ['livelli', p.sh === undefined ? p : { ...p, p1: Math.round(25 + p.sh / 5), p2: Math.round(50 + p.md / 5), p3: Math.round(75 + p.hi / 5) }],
+    mappagradiente: p => {
+      const [dark, mid, light, c4, c5, c6] = [p.s1, p.s2, p.s3, p.s4, p.s5, p.s6], map = p.preset === 'mio' ? 'mia' : p.preset === 'termico' ? 'termica' : p.preset;
+      return ['duotono', { map, n: p.n, dark, mid, light, c4, c5, c6, rev: p.invert, hard: p.hard, cycles: p.cycles, amount: p.mix, pos: Math.max(10, Math.min(90, Math.round(100 * .5 ** (2 ** (p.shift / 100))))) }];
+    },
+    pianeta: p => ['polare', { ...p, mode: p.type }]
+  };
+  const moved = f => { if (!MOVED[f?.type]) return f; const [type, p] = MOVED[f.type](f.p || {}); return { ...f, type, p }; };
+  const clean = list => (Array.isArray(list) ? list : []).map(moved).filter(f => DEFS[f?.type]).map(f => ({ ...make(f.type, f.p), on: f.on !== false, opacity: f.opacity ?? 100, blend: f.blend || 'normal', mask: f.mask || null }));
   const pack = f => ({ type: f.type, on: f.on, p: f.p, opacity: f.opacity, blend: f.blend, mask: f.mask });
   const BLENDS = [['normal', 'Normale'], ['multiply', 'Moltiplica'], ['screen', 'Schermo'], ['overlay', 'Sovrapponi'], ['soft', 'Luce soffusa'], ['darken', 'Scurisci'], ['lighten', 'Schiarisci'], ['add', 'Aggiungi'], ['difference', 'Differenza']];
   let stack = clean(store.get('lab', null)); if (!stack.length) stack = PRESETS.Giornale();
