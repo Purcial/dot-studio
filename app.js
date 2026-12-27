@@ -84,7 +84,8 @@ function grid() {
   const k = doc.gridScale, px = topology === 'pixel', side = Math.min(iw / cols, ih / rows) * k;
   const sx = px ? side : bx * gapX * k, sy = px ? side : by * gapY * k, step = px ? side : Math.min(bx, by) * k;
   const a = (px ? 0 : gridAngle) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const pts = [], hashMap = new Map(), cell = Math.max(4, step);
+  const pts = [], cell = Math.max(4, step);
+  let hashMap = null;                       // costruito solo quando serve (non mentre si trascina un cursore)
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     let x = (c - (cols - 1) / 2) * sx, y = (r - (rows - 1) / 2) * sy;
     if ((topology === 'brick' || topology === 'hex') && r % 2) x += sx * .5;
@@ -96,14 +97,18 @@ function grid() {
     }
     const p = { c, r, lx: x, ly: y, x: x * cos - y * sin, y: x * sin + y * cos };
     pts.push(p);
-    const slot = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell);
-    (hashMap.get(slot) || hashMap.set(slot, []).get(slot)).push(p);
   }
-  return G = { pts, hashMap, cell, step, cos, sin, sx, sy };
+  const index = () => {
+    if (hashMap) return hashMap;
+    hashMap = new Map();
+    for (const p of pts) { const slot = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell); (hashMap.get(slot) || hashMap.set(slot, []).get(slot)).push(p); }
+    return hashMap;
+  };
+  return G = { pts, index, cell, step, cos, sin, sx, sy };
 }
 const at = (c, r) => c >= 0 && r >= 0 && c < doc.cols && r < doc.rows ? grid().pts[r * doc.cols + c] : null;
 function near(x, y, radius, fn) {
-  const { hashMap, cell } = grid();
+  const { index, cell } = grid(), hashMap = index();
   for (let i = Math.floor((x - radius) / cell); i <= Math.floor((x + radius) / cell); i++)
     for (let j = Math.floor((y - radius) / cell); j <= Math.floor((y + radius) / cell); j++)
       for (const p of hashMap.get(i + ':' + j) || []) { const d = Math.hypot(p.x - x, p.y - y); if (d <= radius) fn(p, d); }
@@ -175,9 +180,45 @@ function layerItems(layer, region) {
   }
   return out;
 }
+/* Sfondo con effetti: il risultato del Lab sta sotto ai livelli "sopra"; gli altri restano da parte, intatti */
+let base = { img: null, src: '', show: false }, labState = null;
+const baseOn = () => base.show && !!base.img;
+const shown = l => l.visible && (!baseOn() || l.over);
+function paintBase(ctx) {                   // in coordinate del foglio, centro in 0,0
+  const f = Math.min(doc.sheetW / base.img.width, doc.sheetH / base.img.height), w = base.img.width * f, h = base.img.height * f;
+  ctx.drawImage(base.img, -w / 2, -h / 2, w, h);
+}
+// Mentre si trascina un cursore: un solo timbro per stile, niente fusioni liquide
+function paintQuick(ctx) {
+  const { step } = grid(), k = artScale, stamps = new Map(), ox = doc.sheetW / 2, oy = doc.sheetH / 2;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const l of doc.layers) {
+    if (!shown(l)) continue;
+    ctx.globalAlpha = l.opacity;
+    l.dots.forEach((cfg, key) => {
+      const i = key.indexOf(','), p = at(+key.slice(0, i), +key.slice(i + 1));
+      if (!p) return;
+      const x = (p.x + ox) * k, y = (p.y + oy) * k;
+      if (isPixel()) {
+        const h = step * k / 2, x0 = Math.round(x - h), y0 = Math.round(y - h);
+        ctx.fillStyle = cfg.color; ctx.fillRect(x0, y0, Math.round(x + h) - x0, Math.round(y + h) - y0); return;
+      }
+      let t = stamps.get(cfg);
+      if (!t) {
+        const size = Math.min(256, Math.ceil(step * k * Math.max(.2, cfg.scale) * Math.max(cfg.aspect, 1 / cfg.aspect) * 1.3) + 2);
+        t = el('canvas', { width: size, height: size });
+        const c = t.getContext('2d'); c.translate(size / 2, size / 2); c.scale(k, k);
+        paintDot(c, 0, 0, dotSpec({ ...cfg, jitter: 0, spin: 0, mix: 0 }, p, step), cfg.color);
+        stamps.set(cfg, t);
+      }
+      ctx.drawImage(t, x - t.width / 2, y - t.height / 2);
+    });
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
 function paintLayers(ctx, region) {
   for (const layer of doc.layers) {
-    if (!layer.visible || !layer.dots.size) continue;
+    if (!shown(layer) || !layer.dots.size) continue;
     ctx.globalAlpha = layer.opacity;
     for (const it of layerItems(layer, region)) {
       if (it.d) { ctx.fillStyle = it.cfg.color; ctx.fill(new Path2D(it.d)); }
@@ -192,24 +233,41 @@ const isDark = h => { const v = parseInt(h.slice(1), 16); return ((v >> 16) * 29
 const canvas = $('#view'), ctx = canvas.getContext('2d'), stage = $('#stage');
 let pending = false, stale = true, vw = 0, vh = 0, accent = '#E5A93B', sharpT = null;
 const art = document.createElement('canvas'), actx = art.getContext('2d');
-let artKey = '', artScale = 1, shadow = [];
+let artKey = '', artScale = 1, shadow = [], live = false, liveT = null;
+function setLive(on) {
+  clearTimeout(liveT);
+  if (on) { live = true; liveT = setTimeout(() => setLive(false), 700); }
+  else if (live) { live = false; artKey = ''; render(); }
+}
+document.addEventListener('input', e => { if (e.target.type === 'range') setLive(true); }, true);
+document.addEventListener('change', e => { if (e.target.type === 'range') setLive(false); });
 function render() { stale = true; schedule(); }        // il disegno è cambiato
 function renderView() { schedule(); }                  // solo zoom, spostamento, cursore
 function schedule() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
-const wantedScale = () => Math.min(view.zoom * (window.devicePixelRatio || 1), Math.sqrt(12e6 / (doc.sheetW * doc.sheetH)), 4096 / Math.max(doc.sheetW, doc.sheetH));
+const wantedScale = () => Math.min(view.zoom * (window.devicePixelRatio || 1), Math.sqrt((live ? 1e6 : 12e6) / (doc.sheetW * doc.sheetH)), 4096 / Math.max(doc.sheetW, doc.sheetH));
 const keyOfArt = () => [doc.sheetW, doc.sheetH, doc.margin, doc.cols, doc.rows, doc.topology, doc.gapX, doc.gapY, doc.gridAngle, doc.gridScale, doc.paper,
-  prefs.guides, underlay.src.length, underlay.opacity, ...doc.layers.map(l => `${l.id}:${l.visible}:${l.opacity}`)].join('|');
+  prefs.guides, underlay.src.length, underlay.opacity, base.src.length, base.show, ...doc.layers.map(l => `${l.id}:${l.visible}:${l.opacity}:${l.over}`)].join('|');
 function paintArt(region, rect) {
   const { sheetW: W, sheetH: H } = doc, g = grid(), k = artScale;
   actx.save(); actx.setTransform(1, 0, 0, 1, 0, 0);
   if (rect) { actx.beginPath(); actx.rect(...rect); actx.clip(); }
   actx.fillStyle = doc.paper; actx.fillRect(0, 0, art.width, art.height);
   actx.setTransform(k, 0, 0, k, W / 2 * k, H / 2 * k);
-  if (underlay.img && underlay.opacity) {
+  if (baseOn()) paintBase(actx);
+  else if (underlay.img && underlay.opacity) {
     const f = Math.min(W / underlay.img.width, H / underlay.img.height);
     actx.globalAlpha = underlay.opacity;
     actx.drawImage(underlay.img, -underlay.img.width * f / 2, -underlay.img.height * f / 2, underlay.img.width * f, underlay.img.height * f);
     actx.globalAlpha = 1;
+  }
+  // griglia dei pixel sotto al colore: le celle piene si toccano senza righe in mezzo
+  if (prefs.guides && isPixel() && g.step * k > 5) {
+    const w = doc.cols * g.step, h = doc.rows * g.step, t = Math.max(1, Math.round(k / (view.zoom * (window.devicePixelRatio || 1))));
+    actx.save(); actx.setTransform(1, 0, 0, 1, 0, 0); actx.fillStyle = 'rgba(128,128,128,.45)';
+    const X = x => Math.round((x + W / 2) * k), Y = y => Math.round((y + H / 2) * k);
+    for (let c = 0; c <= doc.cols; c++) actx.fillRect(X(-w / 2 + c * g.step) - (c === doc.cols ? t : 0), Y(-h / 2), t, Y(h / 2) - Y(-h / 2));
+    for (let r = 0; r <= doc.rows; r++) actx.fillRect(X(-w / 2), Y(-h / 2 + r * g.step) - (r === doc.rows ? t : 0), X(w / 2) - X(-w / 2), t);
+    actx.restore();
   }
   if (prefs.guides && !isPixel() && g.step * k > 4) {
     actx.fillStyle = isDark(doc.paper) ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.16)';
@@ -218,7 +276,7 @@ function paintArt(region, rect) {
     for (const p of region || g.pts) actx.rect(p.x - r, p.y - r, r * 2, r * 2);
     actx.fill();
   }
-  paintLayers(actx, region);
+  if (live && !region) paintQuick(actx); else paintLayers(actx, region);
   actx.restore();
 }
 function snapshotArt() { shadow = doc.layers.map(l => new Map(l.dots)); }
@@ -280,22 +338,15 @@ function draw() {
   // dopo uno zoom si ridisegna nitido, a dita ferme
   clearTimeout(sharpT);
   const want = wantedScale();
-  if (Math.abs(want / artScale - 1) > .2) sharpT = setTimeout(() => { if (busy() || pointers.size) return renderView(); rebuildArt(); renderView(); }, 180);
+  if (!live && Math.abs(want / artScale - 1) > .2) sharpT = setTimeout(() => { if (busy() || pointers.size) return renderView(); rebuildArt(); renderView(); }, 180);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, vw, vh);
   ctx.translate(vw / 2 + view.x, vh / 2 + view.y); ctx.rotate(view.angle * Math.PI / 180); ctx.scale(z, z);
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 24 * dpr; ctx.shadowOffsetY = 8 * dpr;
+  ctx.save(); if (!live) { ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 24 * dpr; ctx.shadowOffsetY = 8 * dpr; }
   ctx.fillStyle = doc.paper; ctx.fillRect(-W / 2, -H / 2, W, H); ctx.restore();
   ctx.save(); ctx.beginPath(); ctx.rect(-W / 2, -H / 2, W, H); ctx.clip();
   ctx.imageSmoothingEnabled = !(isPixel() && z * dpr > artScale);
   ctx.drawImage(art, -W / 2, -H / 2, W, H);
   const g = grid();
-  if (prefs.guides && isPixel() && g.step * z > 5) {
-    const x0 = -doc.cols * g.step / 2, y0 = -doc.rows * g.step / 2;
-    ctx.strokeStyle = 'rgba(128,128,128,.45)'; ctx.lineWidth = 1 / (z * dpr); ctx.beginPath();
-    for (let c = 0; c <= doc.cols; c++) { ctx.moveTo(x0 + c * g.step, y0); ctx.lineTo(x0 + c * g.step, -y0); }
-    for (let r = 0; r <= doc.rows; r++) { ctx.moveTo(x0, y0 + r * g.step); ctx.lineTo(-x0, y0 + r * g.step); }
-    ctx.stroke();
-  }
   ctx.strokeStyle = accent; ctx.lineWidth = 1.5 / z;
   if (ui.mirrorX || ui.mirrorY) {
     ctx.save(); ctx.rotate(doc.gridAngle * Math.PI / 180); ctx.globalAlpha = .6; ctx.beginPath();
@@ -350,6 +401,7 @@ function changed() {
 }
 const layer = () => doc.layers.find(l => l.id === doc.activeId) || doc.layers[0];
 function canDraw() {
+  if (baseOn() && !layer().over) { toast('Questo livello è sotto gli effetti'); return false; }
   if (layer().visible) return true;
   toast('Livello nascosto'); return false;
 }
@@ -617,9 +669,33 @@ const chips = (options, current, onPick) => el('div', { class: 'chips' }, option
   el('button', { class: 'chip' + (v === current ? ' on' : ''), onclick: () => onPick(v) }, label)));
 function slider(label, value, min, max, step, fmt, onInput, onEnd, cls) {
   const out = el('b', {}, fmt(value));
-  return el('div', { class: 'slider' }, el('div', {}, el('span', {}, label), out),
-    el('input', { type: 'range', min, max, step, value, class: cls, 'aria-label': label,
-      oninput: e => { const v = +e.target.value; out.textContent = fmt(v); onInput(v); }, onchange: () => onEnd?.() }));
+  const range = el('input', { type: 'range', min, max, step, value, class: cls, 'aria-label': label,
+    oninput: e => { const v = +e.target.value; out.textContent = fmt(v); onInput(v); }, onchange: () => onEnd?.() });
+  typeable(out, () => ({ value: +range.value, min, max, step, fmt }), v => { range.value = v; range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); });
+  return el('div', { class: 'slider' }, el('div', {}, el('span', {}, label), out), range);
+}
+// Doppio tocco sul numero: lo si scrive com'è mostrato; si sceglie il valore del cursore più vicino
+function typeable(out, info, apply) {
+  let last = 0;
+  out.classList.add('num');
+  out.addEventListener('pointerup', e => {
+    const t = e.timeStamp; if (t - last > 450) { last = t; return; }
+    last = 0;
+    const { value, min, max, step, fmt } = info(), read = s => parseFloat(String(s).replace(',', '.').replace('−', '-'));
+    const field = el('input', { type: 'text', inputmode: min < 0 ? 'text' : 'decimal', value: String(read(fmt(value))), class: 'numfield', 'aria-label': 'Valore' });
+    let done = false;
+    const close = ok => {
+      if (done) return; done = true;
+      const n = read(field.value); field.replaceWith(out);
+      if (!ok || Number.isNaN(n) || field.value === field.defaultValue) return;
+      let best = value, gap = Infinity;
+      for (let i = 0, v = min; v <= max + step / 2; v = min + ++i * step) { const d = Math.abs(read(fmt(+v.toFixed(4))) - n); if (d < gap) { gap = d; best = +v.toFixed(4); } }
+      apply(best);
+    };
+    field.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') close(true); if (e.key === 'Escape') close(false); };
+    field.onblur = () => close(true);
+    out.replaceWith(field); field.focus(); field.select();
+  });
 }
 const toggle = (label, on, fn) => el('div', { class: 'row' }, el('span', {}, label), el('button', {
   class: 'sw', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label,
@@ -737,6 +813,9 @@ function paneGrid() {
       button('Ingrandisci fino ai margini', fillSheet, 'full'),
       !px && !radial && button('Aggiungi celle fino ai margini', addCells, 'full'),
       !radial && button('Ritaglia foglio sulla griglia', cropSheet, 'full')),
+    !px && !radial && button('Quadretti senza spazi', () => {   // stesse colonne e righe: il disegno resta tutto
+      doc.topology = 'pixel'; doc.margin = 0; doc.gridScale = 1; regrid(); renderPanel(); contextBar();
+    }, 'full'),
     !px && sec('Distanze', slider('Orizzontale', Math.round(doc.gapX * 100), 50, 200, 1, v => (v / 100).toFixed(2), v => set('gapX', v / 100)),
       slider('Verticale', Math.round(doc.gapY * 100), 50, 200, 1, v => (v / 100).toFixed(2), v => set('gapY', v / 100)),
       slider('Angolo', doc.gridAngle, -45, 45, 1, v => v + '°', v => set('gridAngle', v))),
@@ -874,13 +953,18 @@ function paneLayers() {
   const l = layer(), i = doc.layers.indexOf(l);
   const act = fn => { edit(fn); renderPanel(); };
   const nextId = () => Math.max(0, ...doc.layers.map(x => +x.id || 0)) + 1;
-  const add = dots => { if (doc.layers.length >= 8) return toast('Massimo 8 livelli'); act(() => { const id = nextId(); doc.layers.splice(i + 1, 0, { id, name: 'Livello ' + id, visible: true, opacity: 1, dots }); doc.activeId = id; }); };
+  const add = dots => { if (doc.layers.length >= 8) return toast('Massimo 8 livelli'); act(() => { const id = nextId(); doc.layers.splice(i + 1, 0, { id, name: 'Livello ' + id, visible: true, opacity: 1, over: baseOn(), dots }); doc.activeId = id; }); };
   const move = d => { if (doc.layers[i + d]) act(() => { doc.layers.splice(i, 1); doc.layers.splice(i + d, 0, l); }); };
   return [
+    base.img && sec('Effetti', el('div', { class: 'rows' },
+      toggle('Mostra effetti', base.show, showBase),
+      base.show && toggle('Livello sopra gli effetti', !!l.over, v => { layer().over = v; changed(); renderPanel(); })),
+      button('Modifica nel Lab', () => lab.open(), 'full'),
+      button('Togli effetti', () => { showBase(false); base = { img: null, src: '', show: false }; doc.layers.forEach(x => x.over = false); changed(); renderPanel(); }, 'full danger')),
     el('div', { class: 'list' }, [...doc.layers].reverse().map(x => el('div', { class: 'item' + (x === l ? ' on' : '') },
       el('button', { class: 'sw', role: 'switch', 'aria-checked': String(x.visible), 'aria-label': 'Mostra ' + x.name, onclick: () => { x.visible = !x.visible; changed(); renderPanel(); } }),
       el('button', { class: 'name', onclick: () => { doc.activeId = x.id; selection = null; changed(); renderPanel(); } }, x.name),
-      el('span', { class: 'mini' }, String(x.dots.size))))),
+      el('span', { class: 'mini' }, baseOn() && !x.over ? 'sotto' : String(x.dots.size))))),
     button('Nuovo livello', () => add(new Map()), 'full'),
     slider('Opacità livello', Math.round(l.opacity * 100), 0, 100, 1, v => v + '%', v => { globalBefore ||= snap(); layer().opacity = v / 100; render(); }, () => { endParam(); renderPanel(); }),
     actions(button('Su', () => move(1)), button('Giù', () => move(-1))),
@@ -890,6 +974,26 @@ function paneLayers() {
       const m = new Map(); layer().dots.forEach((v, k) => { const [c, r] = k.split(',').map(Number); m.set((c + dc) + ',' + (r + dr), v); }); layer().dots = m; })))))
   ];
 }
+// Accende o spegne gli effetti e sceglie un livello su cui si possa disegnare
+function showBase(on) {
+  base.show = on; selection = stamp = null;
+  if (on) {
+    let top = [...doc.layers].reverse().find(l => l.over);
+    if (!top) { const id = Math.max(0, ...doc.layers.map(x => +x.id || 0)) + 1; top = { id, name: 'Sopra', visible: true, opacity: 1, over: true, dots: new Map() }; doc.layers.push(top); }
+    doc.activeId = top.id;
+  } else {
+    const under = [...doc.layers].reverse().find(l => !l.over);
+    if (under) doc.activeId = under.id;
+  }
+  changed(); renderPanel();
+}
+function loadImg(src) { return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+async function loadExtras(rec) {             // sfondo con effetti e stato del Lab di un disegno
+  const b = rec?.base, src = typeof b?.src === 'string' && b.src.startsWith('data:image/') ? b.src : '';
+  base = { img: src ? await loadImg(src) : null, src, show: !!b?.show };
+  labState = rec?.lab || null;
+}
+const extras = () => ({ base: base.img ? { src: base.src, show: base.show } : null, lab: labState });
 const PANES = { dot: paneDot, grid: paneGrid, sheet: paneSheet, layers: paneLayers };
 function renderPanel() {
   syncVsliders();
@@ -914,10 +1018,11 @@ function syncVsliders() {
 }
 for (const [k, s] of Object.entries(VS)) {
   const t = $('#vs-' + k); t.title = k === 'size' ? 'Raggio pennello' : 'Grandezza punto';
+  typeable(t.nextElementSibling, () => ({ value: s.get(), min: s.min, max: s.max, step: .01, fmt: s.fmt }), v => { s.set(v); if (k === 'scale') { endParam(); renderPanel(); } syncVsliders(); });
   const move = e => { const b = t.getBoundingClientRect(); const n = clamp(1 - (e.clientY - b.top) / b.height, 0, 1); s.set(+(s.min + n * (s.max - s.min)).toFixed(2)); syncVsliders(); };
   t.onpointerdown = e => { t.setPointerCapture(e.pointerId); move(e); };
-  t.onpointermove = e => { if (t.hasPointerCapture(e.pointerId)) move(e); };
-  t.onpointerup = t.onpointercancel = () => { if (k === 'scale') { endParam(); renderPanel(); } };
+  t.onpointermove = e => { if (t.hasPointerCapture(e.pointerId)) { if (k === 'scale') setLive(true); move(e); } };
+  t.onpointerup = t.onpointercancel = () => { setLive(false); if (k === 'scale') { endParam(); renderPanel(); } };
 }
 
 /* ---------- SVG personalizzato ---------- */
@@ -977,7 +1082,7 @@ function serialize() {
   const id = d => { let i = index.get(d); if (i == null) { i = styles.push(d) - 1; index.set(d, i); } return i; };
   return { version: 5, sheetW: doc.sheetW, sheetH: doc.sheetH, margin: doc.margin, paperColor: doc.paper, cols: doc.cols, rows: doc.rows,
     topology: doc.topology, gapX: doc.gapX, gapY: doc.gapY, gridAngle: doc.gridAngle, gridScale: doc.gridScale, activeId: doc.activeId,
-    layers: doc.layers.map(l => ({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, dots: [...l.dots].map(([k, d]) => [k, id(d)]) })),
+    layers: doc.layers.map(l => ({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, over: !!l.over, dots: [...l.dots].map(([k, d]) => [k, id(d)]) })),
     styles };
 }
 // Legge sia il formato nuovo sia i .dotstudio della versione precedente
@@ -990,7 +1095,7 @@ function deserialize(data) {
     const k = JSON.stringify(v); if (!old.has(k)) old.set(k, cleanBrush(v)); return old.get(k);
   };
   const layers = data.layers.slice(0, 8).map((l, i) => ({ id: +l.id || i + 1, name: String(l.name || 'Livello ' + (i + 1)), visible: l.visible !== false,
-    opacity: num(l.opacity, 1, 0, 1), dots: new Map((l.dots || []).filter(x => /^-?\d+,-?\d+$/.test(x[0])).map(([k, v]) => [k, styleOf(v)])) }));
+    opacity: num(l.opacity, 1, 0, 1), over: !!l.over, dots: new Map((l.dots || []).filter(x => /^-?\d+,-?\d+$/.test(x[0])).map(([k, v]) => [k, styleOf(v)])) }));
   return { sheetW: num(data.sheetW, 1200, 200, 4096), sheetH: num(data.sheetH, 1200, 200, 4096), margin: num(data.margin, 48, 0, 200),
     paper: cleanColor(data.paperColor, '#F5F4F0'), cols: Math.round(num(data.cols, 32, 6, 160)), rows: Math.round(num(data.rows, 32, 6, 160)),
     topology: ['pixel', 'ortho', 'brick', 'hex', 'radial'].includes(data.topology) ? data.topology : 'ortho', gapX: num(data.gapX, 1, .05, 10), gapY: num(data.gapY, 1, .05, 10), gridScale: num(data.gridScale, 1, .1, 10),
@@ -1009,14 +1114,14 @@ async function save() {
   dirty = false;
   try {
     const rec = { id: work.id, name: work.name, updated: Date.now(), thumb: workThumb(),
-      data: serialize(), underlay: underlay.src, opacity: underlay.opacity };
+      data: serialize(), underlay: underlay.src, opacity: underlay.opacity, ...extras() };
     await db('readwrite', s => s.put(rec)); store.set('last', work.id);
   } catch { dirty = true; toast('Salvataggio non riuscito'); }
 }
 // Anteprima per la galleria; con tanti punti bastano quadratini
 function workThumb() {
   const f = Math.min(1, 320 / Math.max(doc.sheetW, doc.sheetH));
-  if (doc.layers.reduce((n, l) => n + l.dots.size, 0) < 2500) return artCanvas(f).toDataURL('image/png');
+  if (baseOn() || doc.layers.reduce((n, l) => n + l.dots.size, 0) < 2500) return artCanvas(f).toDataURL('image/png');
   const c = el('canvas', { width: Math.round(doc.sheetW * f), height: Math.round(doc.sheetH * f) }), x = c.getContext('2d'), side = grid().step * f;
   x.fillStyle = doc.paper; x.fillRect(0, 0, c.width, c.height);
   for (const l of doc.layers) if (l.visible) l.dots.forEach((d, key) => {
@@ -1034,6 +1139,7 @@ async function openWork(rec) {
   work = { id: rec.id, name: rec.name };
   doc = deserialize(rec.data); history = []; future = []; selection = stamp = hover = null;
   await loadUnderlay(rec.underlay, rec.opacity);
+  await loadExtras(rec);
   refreshAll(); store.set('last', work.id);
 }
 function refreshAll() {
@@ -1046,6 +1152,7 @@ async function createWork(name, data) {
   await save();
   work = { id: uid(), name };
   doc = data || newDoc(); history = []; future = []; selection = stamp = null; underlay = { img: null, src: '', opacity: .35 };
+  await loadExtras(null);
   dirty = true; refreshAll(); await save();
 }
 async function gallery() {
@@ -1055,7 +1162,7 @@ async function gallery() {
   const name = el('input', { type: 'text', value: work.name, 'aria-label': 'Nome del disegno', onchange: e => { work.name = e.target.value.trim() || 'Senza titolo'; $('#work-name').textContent = work.name; dirty = true; save().then(gallery); } });
   openSheet('I tuoi disegni', sec('Nome', name),
     actions(button('Nuovo', async () => { closeSheet(); await createWork('Disegno ' + (all.length + 1)); }, 'primary'),
-      button('Duplica', async () => { closeSheet(); const keep = { ...underlay }; await createWork(work.name + ' copia', deserialize(serialize())); underlay = keep; dirty = true; render(); renderPanel(); toast('Duplicato'); }),
+      button('Duplica', async () => { closeSheet(); const keep = { ...underlay }, more = extras(); await createWork(work.name + ' copia', deserialize(serialize())); underlay = keep; await loadExtras(more); dirty = true; render(); renderPanel(); toast('Duplicato'); }),
       button('Importa', () => $('#f-proj').click())),
     el('div', { class: 'works' }, all.map(r => el('button', { class: 'work' + (r.id === work.id ? ' on' : ''), onclick: async () => { closeSheet(); await openWork(r); } },
       el('div', { class: 'thumb', style: `background-image:url(${r.thumb})` }), el('span', {}, r.name)))),
@@ -1063,7 +1170,7 @@ async function gallery() {
       clearTimeout(saveT); dirty = false;
       await db('readwrite', s => s.delete(work.id));
       const rest = all.filter(r => r.id !== work.id); closeSheet();
-      if (rest.length) await openWork(rest[0]); else { work = { id: uid(), name: 'Senza titolo' }; doc = newDoc(); history = []; future = []; underlay = { img: null, src: '', opacity: .35 }; dirty = true; refreshAll(); save(); }
+      if (rest.length) await openWork(rest[0]); else { work = { id: uid(), name: 'Senza titolo' }; doc = newDoc(); history = []; future = []; underlay = { img: null, src: '', opacity: .35 }; await loadExtras(null); dirty = true; refreshAll(); save(); }
     }, 'danger'))), 'full danger'));
 }
 $('#f-proj').onchange = async e => {
@@ -1072,6 +1179,7 @@ $('#f-proj').onchange = async e => {
   try {
     const json = JSON.parse(await file.text()), data = deserialize(json);
     closeSheet(); await createWork(file.name.replace(/\.(dotstudio|json)$/i, ''), data);
+    if (json.base || json.lab) { await loadExtras(json); render(); renderPanel(); scheduleSave(); }
     if (json.underlay) { await loadUnderlay(String(json.underlay).startsWith('data:image/') ? json.underlay : '', json.opacity); render(); renderPanel(); scheduleSave(); }
     toast('Importato');
   } catch { toast('File non valido'); }
@@ -1081,14 +1189,15 @@ $('#f-proj').onchange = async e => {
 function artCanvas(scale, transparent) {
   const c = el('canvas', { width: Math.max(1, Math.round(doc.sheetW * scale)), height: Math.max(1, Math.round(doc.sheetH * scale)) }), x = c.getContext('2d');
   if (!transparent) { x.fillStyle = doc.paper; x.fillRect(0, 0, c.width, c.height); }
-  x.scale(scale, scale); x.translate(doc.sheetW / 2, doc.sheetH / 2); paintLayers(x);
+  x.scale(scale, scale); x.translate(doc.sheetW / 2, doc.sheetH / 2); if (baseOn()) paintBase(x); paintLayers(x);
   return c;
 }
 function pixelCanvas(k, transparent) {
   const c = el('canvas', { width: doc.cols * k, height: doc.rows * k }), x = c.getContext('2d');
   if (!transparent) { x.fillStyle = doc.paper; x.fillRect(0, 0, c.width, c.height); }
+  if (baseOn()) { const { step } = grid(), s = k / step; x.save(); x.scale(s, s); x.translate(doc.cols * step / 2, doc.rows * step / 2); paintBase(x); x.restore(); }
   for (const l of doc.layers) {
-    if (!l.visible) continue;
+    if (!shown(l)) continue;
     x.globalAlpha = l.opacity;
     l.dots.forEach((d, key) => { const [a, b] = key.split(',').map(Number); if (at(a, b)) { x.fillStyle = d.color; x.fillRect(a * k, b * k, k, k); } });
   }
@@ -1099,8 +1208,9 @@ function svgText(transparent) {
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`];
   if (!transparent) out.push(`<rect width="${W}" height="${H}" fill="${doc.paper}"/>`);
   out.push(`<g transform="translate(${W / 2} ${H / 2})"${isPixel() ? ' shape-rendering="crispEdges"' : ''}>`);
+  if (baseOn()) out.push(`<image x="${-W / 2}" y="${-H / 2}" width="${W}" height="${H}" href="${base.src}"/>`);
   for (const l of doc.layers) {
-    if (!l.visible) continue;
+    if (!shown(l)) continue;
     out.push(`<g opacity="${l.opacity}">`);
     for (const it of layerItems(l)) {
       if (it.d) { out.push(`<path d="${it.d}" fill="${it.cfg.color}"/>`); continue; }
@@ -1142,7 +1252,7 @@ function exportSheet() {
     const name = work.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'dot-studio';
     let blob, ext = o.type;
     if (o.type === 'svg') blob = new Blob([svgText(o.transparent)], { type: 'image/svg+xml' });
-    else if (o.type === 'project') { blob = new Blob([JSON.stringify({ ...serialize(), underlay: underlay.src, opacity: underlay.opacity })], { type: 'application/json' }); ext = 'dotstudio'; }
+    else if (o.type === 'project') { blob = new Blob([JSON.stringify({ ...serialize(), underlay: underlay.src, opacity: underlay.opacity, ...extras() })], { type: 'application/json' }); ext = 'dotstudio'; }
     else {
       // Safari non crea immagini oltre circa 16 milioni di pixel
       const max = Math.sqrt(16e6 / (doc.sheetW * doc.sheetH));
@@ -1195,8 +1305,36 @@ $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo; $('#btn-fit').oncl
 $('#btn-focus').onclick = $('#btn-unfocus').onclick = toggleFocus;
 $('#btn-gallery').onclick = gallery; $('#btn-settings').onclick = settings; $('#btn-export').onclick = exportSheet;
 $('#btn-panel').onclick = () => { $('#app').classList.toggle('nopanel'); store.set('nopanel', $('#app').classList.contains('nopanel')); requestAnimationFrame(() => { resize(); fit(); }); };
+// Quello che entra nel Lab: carta e livelli sotto, senza lo sfondo già elaborato
+function drawingSource() {
+  const keep = base.show; base.show = false;
+  const under = doc.layers.filter(l => l.over), was = under.map(l => l.visible);
+  under.forEach(l => l.visible = false);
+  const c = artCanvas(Math.min(2, 4096 / Math.max(doc.sheetW, doc.sheetH)), false);
+  under.forEach((l, i) => l.visible = was[i]); base.show = keep;
+  return c;
+}
+async function applyLab(canvas, newWork) {
+  const src = canvas.toDataURL('image/png'), img = await loadImg(src), state = labState;
+  if (!img) return toast('Immagine troppo grande');
+  if (newWork) {
+    const data = newDoc(), f = Math.min(1, 2048 / Math.max(img.width, img.height));
+    data.sheetW = clamp(Math.round(img.width * f), 200, 4096); data.sheetH = clamp(Math.round(img.height * f), 200, 4096); data.margin = 0;
+    const ratio = data.sheetH / data.sheetW; data.cols = ratio > 1 ? Math.max(6, Math.round(64 / ratio)) : 64; data.rows = ratio > 1 ? 64 : Math.max(6, Math.round(64 * ratio));
+    data.topology = 'pixel'; data.layers[0].over = true; data.layers[0].name = 'Sopra';
+    await createWork(work.name + ' effetti', data);
+    labState = state && { ...state, from: 'photo', photo: state.from === 'photo' ? state.photo : state.input };
+  }
+  base = { img, src, show: false };
+  showBase(true); ui.tab = 'layers'; renderPanel(); scheduleSave();
+  toast('Disegna sopra agli effetti');
+}
 const lab = window.Lab({ el, chips, slider, deliver, colorSheet, openSheet, closeSheet, toast, store,
-  artwork: () => artCanvas(Math.min(2, 4096 / Math.max(doc.sheetW, doc.sheetH)), false),
+  artwork: drawingSource, apply: applyLab,
+  workId: () => work.id,
+  state: () => labState,
+  remember: s => { labState = s; scheduleSave(); },
+  hasDrawing: () => doc.layers.some(l => l.dots.size),
   underlay: async src => { await loadUnderlay(src); render(); renderPanel(); scheduleSave(); toast('Aggiunto come ricalco'); } });
 $('#btn-lab').onclick = () => lab.open();
 window.addEventListener('keydown', e => {

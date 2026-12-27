@@ -2,10 +2,12 @@
 'use strict';
 importScripts('fx/core.js', 'fx/base.js', 'fx/dither.js', 'fx/halftone.js', 'fx/color.js', 'fx/print.js', 'fx/ascii.js', 'fx/glitch.js', 'fx/distort.js', 'fx/texture.js', 'fx/x-color.js', 'fx/x-print.js', 'fx/x-shapes.js', 'fx/x-distort.js', 'fx/x-texture.js');
 
-let source = null, cache = [], atlases = {};
+let sources = {}, caches_ = {}, atlases = {};
 onmessage = e => {
   const m = e.data;
-  if (m.source) { source = m.source; cache = []; return; }
+  const q = m.q || 'full';
+  if (m.source) { sources[q] = m.source; caches_[q] = []; return; }
+  const source = sources[q], cache = caches_[q];
   try {
     Object.assign(atlases, m.atlases || {});
     const k = Math.max(source.w, source.h) / 1000;
@@ -31,5 +33,5 @@ onmessage = e => {
     cache.length = stack.length;
     const data = cur.data.slice();
     postMessage({ id: m.id, w: cur.w, h: cur.h, data }, [data.buffer]);
-  } catch (err) { cache = []; postMessage({ id: m.id, error: String(err.message || err) }); }
+  } catch (err) { caches_[q] = []; postMessage({ id: m.id, error: String(err.message || err) }); }
 };

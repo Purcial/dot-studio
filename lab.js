@@ -41,11 +41,12 @@ window.Lab = (api) => {
   compare.addEventListener('pointerdown', () => { before = true; paint(); });
   const root = el('div', { id: 'lab', hidden: true },
     el('header', { id: 'lab-top' },
-      el('button', { class: 'btn', onclick: close }, '‹ Disegno'),
+      el('div', { class: 'env' }, el('button', { onclick: close }, 'Disegna'), el('button', { class: 'on', 'aria-current': 'page' }, 'Lab')),
       el('button', { class: 'btn', onclick: () => file.click() }, 'Foto'),
-      el('button', { class: 'btn', onclick: () => setSource(api.artwork()) }, 'Dal disegno'),
+      el('button', { class: 'btn', onclick: () => useDrawing() }, 'Dal disegno'),
       el('div', { class: 'grow' }, status), compare,
-      el('button', { class: 'btn primary', onclick: exportSheet }, 'Esporta')),
+      el('button', { class: 'btn', onclick: exportSheet }, 'Esporta'),
+      el('button', { class: 'btn primary', onclick: applySheet }, 'Usa in Disegna')),
     stage, pane, file);
   document.body.append(root);
 
@@ -98,6 +99,13 @@ window.Lab = (api) => {
       return a;
     });
   }
+  let from = 'demo', photo = '', input = '', small = null, owner = null, fullMs = 0, dragging = false;
+  // ciò che serve per ritrovare il Lab di questo disegno
+  function remember() {
+    if (from === 'demo') return;
+    if (from === 'photo') input = '';
+    api.remember({ stack: stack.map(pack), from, photo: from === 'photo' ? photo : '', input: from === 'drawing' ? input : '' });
+  }
   function job(w, size, extra = {}) {
     const atlases = {};
     for (const f of stack) { const t = DEFS[f.type].atlas?.(f.p); if (t && !atlasSent.has(t)) { atlases[t] = atlas(t); atlasSent.add(t); } }
@@ -105,14 +113,25 @@ window.Lab = (api) => {
     return new Promise(res => { waiting.set(id, res); w.postMessage({ id, stack: payload(), masks: masksFor(size.width, size.height), atlases, ...extra }); });
   }
   async function run() {
-    store.set('lab', stack.map(pack));
+    if (!dragging) { store.set('lab', stack.map(pack)); remember(); }
     if (!source) return;
     if (busy) { again = true; return; }
     busy = true; status.textContent = '…';
-    const r = await job(worker, source.preview);
+    const w = worker;
+    // prima una bozza a metà misura se il calcolo pieno è lento (e sempre mentre si trascina)
+    if (dragging || fullMs > 250) {
+      const d = await job(w, small, { q: 'small' });
+      if (w !== worker) return;
+      if (!d.error) { shown = new ImageData(d.data, d.w, d.h); paint(); }
+    }
+    if (!dragging && !again) {
+      const t = performance.now(), r = await job(w, source.preview);
+      if (w !== worker) return;
+      fullMs = performance.now() - t;
+      if (r.error) status.textContent = 'Errore: ' + r.error;
+      else { shown = new ImageData(r.data, r.w, r.h); status.textContent = ''; paint(); }
+    } else status.textContent = '';
     busy = false;
-    if (r.error) status.textContent = 'Errore: ' + r.error;
-    else { shown = new ImageData(r.data, r.w, r.h); status.textContent = ''; paint(); }
     if (again) { again = false; run(); }
   }
   function paint() {
@@ -169,11 +188,17 @@ window.Lab = (api) => {
     const full = canvasOf(img, Math.min(4096, Math.max(1600, Math.max(img.width, img.height))));
     const preview = canvasOf(full, Math.min(1000, Math.max(full.width, full.height)));
     source = { full, preview };
-    fresh(); worker.postMessage({ source: pixels(preview) }); shown = null; run();
+    small = canvasOf(preview, Math.max(1, Math.round(Math.max(preview.width, preview.height) / 2)));
+    fresh(); worker.postMessage({ source: pixels(preview) }); worker.postMessage({ source: pixels(small), q: 'small' }); shown = null; fullMs = 0; run();
   }
+  function useDrawing() { const c = api.artwork(); from = 'drawing'; input = c.toDataURL('image/png'); photo = ''; setSource(c); }
   function loadFile(f) {
     const url = URL.createObjectURL(f), img = new Image();
-    img.onload = () => { setSource(img); URL.revokeObjectURL(url); };
+    img.onload = () => {
+      const c = canvasOf(img, Math.min(2048, Math.max(img.width, img.height)));
+      from = 'photo'; photo = c.toDataURL('image/jpeg', .92);
+      setSource(img); URL.revokeObjectURL(url);
+    };
     img.onerror = () => toast('Immagine non leggibile');
     img.src = url;
   }
@@ -188,10 +213,12 @@ window.Lab = (api) => {
 
   const push = () => { undoStack.push(JSON.stringify(stack)); if (undoStack.length > 40) undoStack.shift(); };
   const change = fn => { push(); fn(); render(); run(); };
-  let liveT, sliding = false;
+  let sliding = false;
+  const live_ = set => { if (!sliding) { push(); sliding = true; } set(); dragging = true; run(); };
+  const settle = () => { sliding = false; dragging = false; run(); };
   function control(f, d) {
     if (d.t === 'r') return slider(d.label, f.p[d.k], d.min, d.max, 1, v => v + d.unit,
-      v => { if (!sliding) { push(); sliding = true; } f.p[d.k] = +v; clearTimeout(liveT); liveT = setTimeout(run, 30); }, () => { sliding = false; run(); });
+      v => live_(() => f.p[d.k] = +v), settle);
     if (d.t === 'o') return el('label', { class: 'ctl' }, el('span', {}, d.label), d.options.length > 8
       ? el('select', { onchange: e => change(() => f.p[d.k] = d.options[e.target.selectedIndex][0]) }, d.options.map(([v, l]) => el('option', { selected: v === f.p[d.k] }, l)))
       : chips(d.options, f.p[d.k], v => change(() => f.p[d.k] = v)));
@@ -201,7 +228,7 @@ window.Lab = (api) => {
     el('span', {}, label), el('span', { class: 'val' }, (options.find(o => o[0] === value)?.[1] ?? '') + ' ›'));
   const visible = (f, d) => !d.show || d.show(f.p);
   const control2 = (f, label, key) => slider(label, f[key], 0, 100, 1, v => v + '%',
-    v => { if (!sliding) { push(); sliding = true; } f[key] = +v; clearTimeout(liveT); liveT = setTimeout(run, 30); }, () => { sliding = false; run(); });
+    v => live_(() => f[key] = +v), settle);
   function card(f, i) {
     const move = to => change(() => stack.splice(to, 0, stack.splice(i, 1)[0]));
     return el('div', { class: 'fx' + (f.open ? ' open' : '') },
@@ -209,10 +236,10 @@ window.Lab = (api) => {
         el('button', { class: 'fx-name', onclick: () => { const open = !f.open; stack.forEach(g => g.open = false); f.open = open; render(); } }, DEFS[f.type].name),
         el('button', { class: 'sw', role: 'switch', 'aria-checked': String(f.on), 'aria-label': DEFS[f.type].name, onclick: () => change(() => f.on = !f.on) })),
       f.open && el('div', { class: 'fx-body' },
+        el('button', { class: 'row mask-row', onclick: () => maskMode(f) }, el('span', {}, 'Maschera'), el('span', { class: 'val' }, hasMask(f) ? 'Modifica ›' : 'Dipingi dove agisce ›')),
         DEFS[f.type].params.filter(d => visible(f, d)).map(d => control(f, d)),
         control2(f, 'Opacità', 'opacity'),
         picker('Fusione', BLENDS, f.blend, v => change(() => f.blend = v)),
-        el('button', { class: 'row', onclick: () => maskMode(f) }, el('span', {}, 'Maschera'), el('span', { class: 'val' }, (hasMask(f) ? 'Dipinta' : 'Tutta l’immagine') + ' ›')),
         el('div', { class: 'fx-acts' },
           el('button', { class: 'btn', disabled: i === 0, onclick: () => move(i - 1) }, '↑'),
           el('button', { class: 'btn', disabled: i === stack.length - 1, onclick: () => move(i + 1) }, '↓'),
@@ -253,20 +280,20 @@ window.Lab = (api) => {
       el('button', { class: 'btn full primary', onclick: addSheet }, '+ Effetto'));
     pane.scrollTop = top;
   }
+  async function compute(size) {
+    const c = canvasOf(source.full, size), w = new Worker('fx.js'), kept = atlasSent; atlasSent = new Set();
+    w.onmessage = e => waiting.get(e.data.id)?.(e.data);
+    w.postMessage({ source: pixels(c) });
+    const p = job(w, c), id = jobId; atlasSent = kept;
+    const r = await p; waiting.delete(id); w.terminate();
+    if (r.error) { toast('Errore: ' + r.error); return null; }
+    c.width = r.w; c.height = r.h; c.getContext('2d').putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
+    return c;
+  }
   function exportSheet() {
     if (!source) return;
     const long = Math.max(source.full.width, source.full.height);
-    const go = async (size, then) => {
-      closeSheet(); toast('Preparo…');
-      const c = canvasOf(source.full, size), w = new Worker('fx.js'), sent = atlasSent; atlasSent = new Set();
-      w.onmessage = e => waiting.get(e.data.id)?.(e.data);
-      w.postMessage({ source: pixels(c) });
-      const p = job(w, c), id = jobId; atlasSent = sent;
-      const r = await p; waiting.delete(id); w.terminate();
-      if (r.error) return toast('Errore: ' + r.error);
-      c.width = r.w; c.height = r.h; c.getContext('2d').putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
-      then(c);
-    };
+    const go = async (size, then) => { closeSheet(); toast('Preparo…'); const c = await compute(size); if (c) then(c); };
     const png = size => go(size, c => c.toBlob(b => b ? deliver(b, 'lab-' + c.width + 'x' + c.height + '.png') : toast('Immagine troppo grande'), 'image/png'));
     const last = stack.filter(f => f.on).at(-1);
     const vector = last && DEFS[last.type].svg && last.opacity === 100 && last.blend === 'normal' && !hasMask(last);
@@ -281,7 +308,34 @@ window.Lab = (api) => {
       vector && el('button', { class: 'btn full', onclick: svg }, 'SVG vettoriale'),
       el('button', { class: 'btn full', onclick: () => go(Math.min(1600, long), c => { close(); api.underlay(c.toDataURL('image/png')); }) }, 'Usa come ricalco nel disegno'));
   }
-  function open() { root.hidden = false; render(); if (!source) setSource(demo()); }
+  function applySheet() {
+    if (!source) return;
+    const go = async newWork => {
+      closeSheet(); toast('Preparo…');
+      const c = await compute(Math.min(2048, Math.max(source.full.width, source.full.height)));
+      if (!c) return;
+      remember(); close(); await api.apply(c, newWork);
+    };
+    openSheet('Usa in Disegna',
+      el('button', { class: 'btn full primary', onclick: () => go(false) }, 'Sfondo di questo disegno'),
+      el('button', { class: 'btn full', onclick: () => go(true) }, 'Nuova tavola'));
+  }
+  function open() {
+    root.hidden = false;
+    const st = api.state(), id = api.workId();
+    if (id !== owner) {                          // altro disegno: la sua pila e la sua immagine
+      owner = id; undoStack = []; painting = null; view.classList.remove('painting'); source = null; shown = null; from = 'demo'; photo = input = '';
+      if (st) { stack = clean(st.stack); from = st.from; photo = st.photo || ''; }
+    }
+    render();
+    if (from === 'drawing' || (from === 'demo' && api.hasDrawing())) {
+      const c = api.artwork(), now = c.toDataURL('image/png');
+      if (!source || now !== input) { from = 'drawing'; input = now; setSource(c); } else run();
+    } else if (!source) {
+      if (from === 'photo' && photo) { const img = new Image(); img.onload = () => setSource(img); img.src = photo; }
+      else { from = 'demo'; setSource(demo()); }
+    } else run();
+  }
   function close() { painting = null; view.classList.remove('painting'); root.hidden = true; }
   window.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f && !root.hidden) loadFile(f); });
   stage.addEventListener('dragover', e => e.preventDefault());

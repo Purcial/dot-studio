@@ -153,10 +153,25 @@ input[type=range].hue::-webkit-slider-thumb{margin-top:-7px}
 .fx-acts{display:flex;flex-wrap:wrap;gap:8px}
 .dotc{width:28px;height:28px;border-radius:50%;border:1px solid rgba(var(--ink-rgb),.3);flex:none}
 @media (max-width:959px){#lab{grid-template:"top" auto "stage" minmax(0,1fr) "pane" 46% / minmax(0,1fr)}#lab-pane{border-left:0;border-top:1px solid var(--line)}#lab-stage{padding:12px}.presets .chips{flex-wrap:nowrap;overflow-x:auto}.presets .chip{flex:none}}
-@media (max-width:480px){#lab-top{padding:8px;gap:6px}#lab-top .btn{padding:0 10px;font-size:14px}}
+@media (max-width:640px){#lab-top{flex-wrap:wrap;padding:8px;gap:6px}#lab-top .btn{padding:0 10px;font-size:14px;flex:none}}
 #fx-list{display:flex;flex-direction:column;gap:24px}
 .ctl select{-webkit-appearance:none;appearance:none;width:100%;min-height:44px;padding:0 16px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:16px}
 .ctl select option{background:var(--bg);color:var(--text)}
 #lab-stage canvas.painting{touch-action:none;cursor:crosshair}
 .fx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .fx-grid .btn{white-space:normal;line-height:1.2;padding:8px 12px}
+.env{display:flex;flex:none;padding:4px;gap:4px;border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.env button{min-height:36px;padding:0 14px;border-radius:16px;color:var(--text2);white-space:nowrap}
+.env button.on{background:var(--hover);color:var(--text);font-weight:600}
+.slider>div b.num{min-width:48px;text-align:right;padding:4px 0 4px 16px;touch-action:manipulation;cursor:text}
+.vs span.num{min-width:44px;min-height:28px;text-align:center}
+input[type=text].numfield{width:96px;min-height:32px;text-align:right;padding:0 8px}
+.vs input.numfield{width:64px!important;text-align:center;background:var(--bg)}
+.mask-row .val{color:var(--accent)}
+@media (max-width:480px){
+  #top{padding-inline:0}
+  #top .btn.ib,#top #btn-gallery{width:36px;min-width:0;padding:0}
+  #top #btn-export{padding:0 8px;font-size:14px}
+  #top .env{padding:3px;gap:0}
+  #top .env button{padding:0 8px;font-size:14px}
+}
